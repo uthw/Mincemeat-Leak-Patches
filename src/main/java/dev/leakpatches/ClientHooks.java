@@ -1,0 +1,57 @@
+package dev.leakpatches;
+
+import java.lang.ref.WeakReference;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraftforge.api.distmarker.Dist;
+import net.minecraftforge.event.TickEvent;
+import net.minecraftforge.eventbus.api.SubscribeEvent;
+import net.minecraftforge.fml.common.Mod;
+
+@Mod.EventBusSubscriber(modid = LeakPatches.MOD_ID, value = Dist.CLIENT)
+public final class ClientHooks {
+    private static final int MEMO_TICKS = 20;
+    private static final int SWEEP_TICKS = 200;
+    private static WeakReference<ClientLevel> lastLevel = new WeakReference<>(null);
+    private static WeakReference<LocalPlayer> lastPlayer = new WeakReference<>(null);
+    private static boolean hadLevel;
+    private static int ticks;
+
+    private ClientHooks() {}
+
+    @SubscribeEvent
+    public static void onClientTick(TickEvent.ClientTickEvent event) {
+        if (event.phase != TickEvent.Phase.END) return;
+        MainThreads.client();
+        Minecraft mc = Minecraft.getInstance();
+        ClientLevel level = mc.level;
+        boolean singleplayer = mc.hasSingleplayerServer();
+        ticks++;
+
+        // Compare instances instead of relying on logout events: entities can still tick after those fire.
+        LocalPlayer previous = lastPlayer.get();
+        if (previous != mc.player) {
+            if (previous != null) ReachAttributesPatch.playerDiscarded(previous);
+            lastPlayer = new WeakReference<>(mc.player);
+        }
+
+        boolean levelChanged = level != lastLevel.get() || hadLevel != (level != null);
+        if (levelChanged) {
+            if (hadLevel) {
+                DistantHorizonsPatch.clearRenderEvents();
+                GeckoLibRendererPatch.clientLevelChanged();
+                MolangPatch.clientLevelChanged();
+                ClientCachePatches.levelChanged(level == null);
+                ColdSweatPatch.clientLevelChanged(singleplayer);
+                // With no level there is nothing left to wait for, in multiplayer either.
+                if (level == null) DistantHorizonsPatch.discardWaitingChunks();
+            }
+            lastLevel = new WeakReference<>(level);
+            hadLevel = level != null;
+        }
+
+        if (levelChanged || ticks % MEMO_TICKS == 0) ZetaMemoPatch.clearCurrentThread();
+        if (ticks % SWEEP_TICKS == 0 && singleplayer) DistantHorizonsPatch.discardWaitingChunks();
+    }
+}

@@ -1,0 +1,30 @@
+plugins {
+    id 'net.minecraftforge.gradle' version '[6.0,6.2)'
+}
+
+version = '1.1.0'
+group = 'dev.leakpatches'
+base { archivesName = 'leakpatches-forge-1.20.1' }
+
+java.toolchain.languageVersion = JavaLanguageVersion.of(17)
+
+minecraft {
+    mappings channel: 'official', version: '1.20.1'
+    copyIdeResources = true
+}
+
+dependencies {
+    minecraft 'net.minecraftforge:forge:1.20.1-47.4.20'
+}
+
+// Every mixin here targets another mod's own class (remap = false), so no refmap or annotation processor is needed.
+tasks.named('jar', Jar).configure {
+    manifest {
+        attributes('MixinConfigs': 'leakpatches.mixins.json',
+                   'Implementation-Title': 'leakpatches',
+                   'Implementation-Version': project.version)
+    }
+    finalizedBy 'reobfJar'
+}
+
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }

@@ -1,0 +1,15 @@
+{
+  "required": false,
+  "minVersion": "0.8",
+  "package": "dev.leakpatches.mixin",
+  "plugin": "dev.leakpatches.LeakPatchesMixinPlugin",
+  "compatibilityLevel": "JAVA_17",
+  "mixins": [
+    "ColdSweatBlockTempModifierMixin",
+    "DhAbstractLodRequestStateMixin",
+    "GeckoLibNetworkMixin",
+    "RslsWorldRandomHolderMixin",
+    "ZetaWrapperMemoMixin"
+  ],
+  "injectors": { "defaultRequire": 0 }
+}
