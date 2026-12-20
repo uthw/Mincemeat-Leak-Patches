@@ -2,9 +2,11 @@ package dev.leakpatches;
 
 import java.lang.reflect.Field;
 import java.util.Map;
+import java.util.concurrent.locks.LockSupport;
 
 /** (The per-level progress threads are handled by DhAbstractLodRequestStateMixin.) */
-final class DistantHorizonsPatch {
+public final class DistantHorizonsPatch {
+    private static final long MAX_DEBOUNCE_PARK_NANOS = 5_000_000L;
     private static final String MOD = "distanthorizons";
     private static final Reflect.Patch GENERATORS = new Reflect.Patch(MOD, "DH world generators");
     private static final Reflect.Patch WAITING = new Reflect.Patch(MOD, "DH waiting chunks");
@@ -50,5 +52,20 @@ final class DistantHorizonsPatch {
                 if (param != null) Reflect.inheritedField(param.getClass(), entry[2]).set(param, null);
             }
         });
+    }
+
+    /**
+     * Prevents {@code ChunkUpdateQueueManager.runQueueingLoop} from busy-spinning millions of times
+     * per second while chunks sit in the 250ms debounce window (which allocates ~198 MB/s of
+     * {@code ConcurrentHashMap$Node} and burns ~0.5 CPU cores).
+     */
+    public static void parkForDebounce(long elapsedNanos, long debounceNanos) {
+        long remaining = debounceNanos - elapsedNanos;
+        long parkNanos = remaining > 0L ? Math.min(remaining, MAX_DEBOUNCE_PARK_NANOS) : 1_000_000L;
+        LockSupport.parkNanos(parkNanos);
+    }
+
+    public static void parkShort() {
+        LockSupport.parkNanos(MAX_DEBOUNCE_PARK_NANOS);
     }
 }

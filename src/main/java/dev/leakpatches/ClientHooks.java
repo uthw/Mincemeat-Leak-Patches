@@ -3,9 +3,12 @@ package dev.leakpatches;
 import java.lang.ref.WeakReference;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.event.TickEvent;
+import net.minecraftforge.event.entity.EntityLeaveLevelEvent;
+import net.minecraftforge.event.level.LevelEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 
@@ -53,5 +56,19 @@ public final class ClientHooks {
 
         if (levelChanged || ticks % MEMO_TICKS == 0) ZetaMemoPatch.clearCurrentThread();
         if (ticks % SWEEP_TICKS == 0 && singleplayer) DistantHorizonsPatch.discardWaitingChunks();
+    }
+
+    @SubscribeEvent
+    public static void onEntityLeaveLevel(EntityLeaveLevelEvent event) {
+        if (!event.getLevel().isClientSide()) return;
+        if (event.getEntity() instanceof AbstractClientPlayer player) {
+            CelestisynthPatch.playerLeftLevel(player);
+        }
+    }
+
+    @SubscribeEvent
+    public static void onLevelUnload(LevelEvent.Unload event) {
+        if (!event.getLevel().isClientSide()) return;
+        CelestisynthPatch.levelUnloaded();
     }
 }

@@ -1,8 +1,10 @@
 package dev.leakpatches;
 
 import com.mojang.logging.LogUtils;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.TickEvent;
+import net.minecraftforge.event.level.ChunkEvent;
 import net.minecraftforge.event.server.ServerStoppedEvent;
 import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.fml.common.Mod;
@@ -20,10 +22,17 @@ public final class LeakPatches {
         // LOWEST: run after the patched mods' own shutdown handlers.
         MinecraftForge.EVENT_BUS.addListener(EventPriority.LOWEST, this::serverStopped);
         MinecraftForge.EVENT_BUS.addListener(this::serverTick);
+        MinecraftForge.EVENT_BUS.addListener(this::chunkUnloaded);
     }
 
     private void commonSetup(FMLCommonSetupEvent event) {
         event.enqueueWork(TetraticPatch::install);
+    }
+
+    private void chunkUnloaded(ChunkEvent.Unload event) {
+        if (event.getLevel() instanceof ServerLevel serverLevel) {
+            ColdSweatPatch.chunkUnloaded(serverLevel, event.getChunk().getPos());
+        }
     }
 
     private void serverTick(TickEvent.ServerTickEvent event) {
