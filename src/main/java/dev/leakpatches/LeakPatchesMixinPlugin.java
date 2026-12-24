@@ -64,8 +64,31 @@ public final class LeakPatchesMixinPlugin implements IMixinConfigPlugin {
         }
         if (mixin.endsWith(".ColdSweatBlockTempModifierMixin")
                 || mixin.endsWith(".ColdSweatHearthBlockEntityMixin")
+                || mixin.endsWith(".ColdSweatRegisterModelsMixin")
                 || mixin.endsWith(".ServerLevelColdSweatMixin")) {
             return hasMod("cold_sweat");
+        }
+        if (mixin.endsWith(".EnvironmentalSlabfishBucketOverridesMixin")) return hasMod("environmental");
+        if (mixin.endsWith(".AtmosphericTetraBucketOverridesMixin")) return hasMod("atmospheric");
+        if (mixin.endsWith(".IrisFlwProgramsMixin")
+                || mixin.endsWith(".IrisRenderingPipelineMixin")
+                || mixin.endsWith(".IrisWorldInfoUniformsMixin")
+                || mixin.endsWith(".IrisDhCompatInternalMixin")
+                || mixin.endsWith(".IrisJcppProcessorMixin")
+                || mixin.endsWith(".IrisAtlasPBRLoaderMixin")
+                || mixin.endsWith(".IrisTransformPatcherVersionMixin")) {
+            return hasMod("oculus");
+        }
+        if (mixin.endsWith(".SupplementariesTextUtilsMixin")) return hasMod("supplementaries");
+        if (mixin.endsWith(".SwayingGardenIrisAttachMixin")) return hasMod("swaying_garden");
+        if (mixin.endsWith(".IrisAdditionsRealtimeSettingsMixin")
+                || mixin.endsWith(".IrisAdditionsDirectiveScanMixin")) {
+            return hasMod("iris_additions");
+        }
+        if (mixin.endsWith(".InlineMatchCacherMixin")) return hasMod("inline");
+        if (mixin.endsWith(".BountifulExtMiscMixin")
+                || mixin.endsWith(".BountifulBoardBlockEntityMixin")) {
+            return hasMod("bountiful");
         }
         if (mixin.endsWith(".LevelChunkSectionAsyncParticlesMixin")) {
             return hasMod("asyncparticles");
@@ -92,6 +115,24 @@ public final class LeakPatchesMixinPlugin implements IMixinConfigPlugin {
                 || mixin.endsWith(".FtfHeightmapMixin")
                 || mixin.endsWith(".FtfUpliftRiverCarverMixin")) {
             return hasMod("freeterraforged");
+        }
+        if (mixin.endsWith(".FtfFastStrataSequenceRuleMixin")) {
+            return hasMod("freeterraforged") && hasMod("terrablender");
+        }
+        if (mixin.endsWith(".FallenGemsUniversalBossLootMixin")) {
+            return hasMod("fallen_gems_affixes") && hasMod("apotheosis");
+        }
+        if (mixin.endsWith(".XaeroImprovedFramebufferMixin")) {
+            return hasMod("xaerominimap") && hasMod("gnetum");
+        }
+        if (mixin.endsWith(".XaeroWorldMapImprovedFramebufferMixin")) {
+            return hasMod("xaeroworldmap") && hasMod("gnetum");
+        }
+        if (mixin.endsWith(".EnderIOEnchantmentsMixin")) {
+            return hasMod("enderio");
+        }
+        if (mixin.endsWith(".DhVanillaFadeRendererMixin")) {
+            return hasMod("distanthorizons");
         }
         return true;
     }
@@ -131,8 +172,81 @@ public final class LeakPatchesMixinPlugin implements IMixinConfigPlugin {
             stripRatPackStream(node);
         } else if (mixin.endsWith(".DhChunkUpdateQueueManagerMixin")) {
             addDhDebounceBackoff(node);
+        } else if (mixin.endsWith(".SupplementariesTextUtilsMixin")) {
+            skipTextUtilsClinitSplit(node);
+        } else if (mixin.endsWith(".EnderIOEnchantmentsMixin")) {
+            skipEnderIoShimmerRegistration(node);
         }
         LOGGER.info("Patched {}", target);
+    }
+
+    private static void skipEnderIoShimmerRegistration(ClassNode node) {
+        for (MethodNode method : node.methods) {
+            if (!"<clinit>".equals(method.name) || !"()V".equals(method.desc)) {
+                continue;
+            }
+            AbstractInsnNode start = null;
+            AbstractInsnNode end = null;
+            for (AbstractInsnNode insn = method.instructions.getFirst(); insn != null; insn = insn.getNext()) {
+                if (insn instanceof org.objectweb.asm.tree.LdcInsnNode ldc && "shimmer".equals(ldc.cst)) {
+                    start = insn;
+                } else if (start != null
+                        && insn instanceof MethodInsnNode mi
+                        && "register".equals(mi.name)
+                        && "com/tterrag/registrate/builders/EnchantmentBuilder".equals(mi.owner)) {
+                    end = insn;
+                    break;
+                }
+            }
+            if (start != null && end != null) {
+                AbstractInsnNode cur = start;
+                while (cur != end) {
+                    AbstractInsnNode next = cur.getNext();
+                    method.instructions.remove(cur);
+                    cur = next;
+                }
+                method.instructions.set(end, new InsnNode(Opcodes.ACONST_NULL));
+                LOGGER.info("Skipped EnderIO shimmer enchantment registration in EIOEnchantments.<clinit>");
+                return;
+            }
+        }
+        LOGGER.warn("Did not find shimmer registration block in EIOEnchantments.<clinit>");
+    }
+
+    private static void skipTextUtilsClinitSplit(ClassNode node) {
+        int replaced = 0;
+        for (MethodNode method : node.methods) {
+            if (!"<clinit>".equals(method.name) || !"()V".equals(method.desc)) {
+                continue;
+            }
+            for (AbstractInsnNode insn = method.instructions.getFirst(); insn != null; ) {
+                AbstractInsnNode next = insn.getNext();
+                if (insn instanceof MethodInsnNode mi
+                        && "net/minecraft/client/gui/Font".equals(mi.owner)
+                        && ("m_92923_".equals(mi.name) || "split".equals(mi.name))
+                        && "(Lnet/minecraft/network/chat/FormattedText;I)Ljava/util/List;".equals(mi.desc)) {
+                    InsnList repl = new InsnList();
+                    repl.add(new InsnNode(Opcodes.POP)); // width
+                    repl.add(new InsnNode(Opcodes.POP)); // formattedText
+                    repl.add(new InsnNode(Opcodes.POP)); // font instance
+                    repl.add(new MethodInsnNode(
+                            Opcodes.INVOKESTATIC,
+                            "java/util/Collections",
+                            "emptyList",
+                            "()Ljava/util/List;",
+                            false));
+                    method.instructions.insertBefore(insn, repl);
+                    method.instructions.remove(insn);
+                    replaced++;
+                }
+                insn = next;
+            }
+        }
+        if (replaced > 0) {
+            LOGGER.info("Skipped {} eager Font.split calls in Supplementaries TextUtils.<clinit>", replaced);
+        } else {
+            LOGGER.warn("Did not find Font.split calls in Supplementaries TextUtils.<clinit>");
+        }
     }
 
     private static void stripRatPackStream(ClassNode node) {
@@ -290,6 +404,43 @@ public final class LeakPatchesMixinPlugin implements IMixinConfigPlugin {
                 patchBetterMobCombatPreGetItemBySlot(node);
             } else if ("net/minecraft/world/entity/Entity".equals(node.name)) {
                 patchAlexsCavesCollide(node);
+            } else if ("net/minecraft/world/item/ItemStack".equals(node.name)) {
+                patchQuarkOverrideAttributeTooltips(node);
+            } else if ("net/minecraft/world/level/storage/loot/functions/EnchantRandomlyFunction".equals(node.name)) {
+                patchAlexsCavesEnchantRandomly(node);
+            }
+        }
+
+        private static void patchAlexsCavesEnchantRandomly(ClassNode node) {
+            if (!hasMod("apotheosis") || !hasMod("alexscaves")) {
+                return;
+            }
+            int replaced = 0;
+            for (MethodNode method : node.methods) {
+                if (!method.name.contains("ac_enchantItem")) {
+                    continue;
+                }
+                for (AbstractInsnNode insn = method.instructions.getFirst(); insn != null; insn = insn.getNext()) {
+                    if (insn instanceof InvokeDynamicInsnNode indy) {
+                        for (int i = 0; i < indy.bsmArgs.length; i++) {
+                            if (indy.bsmArgs[i] instanceof Handle h
+                                    && "net/minecraft/world/item/enchantment/Enchantment".equals(h.getOwner())
+                                    && ("m_6592_".equals(h.getName()) || "isDiscoverable".equals(h.getName()))
+                                    && "()Z".equals(h.getDesc())) {
+                                indy.bsmArgs[i] = new Handle(
+                                        Opcodes.H_INVOKESTATIC,
+                                        "dev/leakpatches/EnchantLootPatch",
+                                        "isLootable",
+                                        "(Lnet/minecraft/world/item/enchantment/Enchantment;)Z",
+                                        false);
+                                replaced++;
+                            }
+                        }
+                    }
+                }
+            }
+            if (replaced > 0) {
+                LOGGER.info("Redirected {} Enchantment.isDiscoverable reference(s) in Alex's Caves ac_enchantItem to Apotheosis isLootable", replaced);
             }
         }
 
@@ -365,6 +516,64 @@ public final class LeakPatchesMixinPlugin implements IMixinConfigPlugin {
                         }
                     }
                 }
+            }
+        }
+
+        private static void patchQuarkOverrideAttributeTooltips(ClassNode node) {
+            final String expectedDesc =
+                    "(Lcom/google/common/collect/Multimap;Lnet/minecraft/world/entity/EquipmentSlot;)"
+                            + "Lcom/google/common/collect/Multimap;";
+            for (MethodNode method : node.methods) {
+                if ((method.access & Opcodes.ACC_STATIC) != 0
+                        || !method.name.contains("overrideAttributeTooltips")
+                        || !expectedDesc.equals(method.desc)) {
+                    continue;
+                }
+                boolean hasCapturedField = false;
+                boolean hasLinkedHashMultimapCreate = false;
+                for (AbstractInsnNode insn = method.instructions.getFirst(); insn != null; insn = insn.getNext()) {
+                    if (insn instanceof FieldInsnNode fi
+                            && fi.getOpcode() == Opcodes.GETFIELD
+                            && "net/minecraft/world/item/ItemStack".equals(fi.owner)
+                            && "capturedAttributes".equals(fi.name)) {
+                        hasCapturedField = true;
+                    } else if (insn instanceof MethodInsnNode mi
+                            && mi.getOpcode() == Opcodes.INVOKESTATIC
+                            && "com/google/common/collect/LinkedHashMultimap".equals(mi.owner)
+                            && "create".equals(mi.name)) {
+                        hasLinkedHashMultimapCreate = true;
+                    }
+                }
+                if (!hasCapturedField || !hasLinkedHashMultimapCreate) {
+                    continue;
+                }
+                LabelNode continueLabel = new LabelNode();
+                InsnList guard = new InsnList();
+                guard.add(new VarInsnNode(Opcodes.ALOAD, 1));
+                guard.add(new MethodInsnNode(
+                        Opcodes.INVOKEINTERFACE,
+                        "com/google/common/collect/Multimap",
+                        "isEmpty",
+                        "()Z",
+                        true));
+                guard.add(new JumpInsnNode(Opcodes.IFEQ, continueLabel));
+                guard.add(new VarInsnNode(Opcodes.ALOAD, 0));
+                guard.add(new VarInsnNode(Opcodes.ALOAD, 2));
+                guard.add(new MethodInsnNode(
+                        Opcodes.INVOKESTATIC,
+                        "dev/leakpatches/QuarkPatch",
+                        "needsMutableEmptyMainhand",
+                        "(Lnet/minecraft/world/item/ItemStack;Lnet/minecraft/world/entity/EquipmentSlot;)Z",
+                        false));
+                guard.add(new JumpInsnNode(Opcodes.IFNE, continueLabel));
+                guard.add(new VarInsnNode(Opcodes.ALOAD, 1));
+                guard.add(new InsnNode(Opcodes.ARETURN));
+                guard.add(continueLabel);
+                guard.add(new FrameNode(Opcodes.F_SAME, 0, null, 0, null));
+                method.instructions.insert(guard);
+                method.maxStack = Math.max(method.maxStack, 2);
+                LOGGER.info("Added empty-slot fast path to Quark ItemStack.{} (skips LinkedHashMultimap allocation)", method.name);
+                return;
             }
         }
 

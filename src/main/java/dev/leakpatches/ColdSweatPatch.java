@@ -25,6 +25,7 @@ public final class ColdSweatPatch {
     private static final String MANAGER = "com.momosoftworks.coldsweat.common.capability.handler.EntityTempManager";
     private static final Reflect.Patch SERVER = new Reflect.Patch("cold_sweat", "Cold Sweat server caches");
     private static final Reflect.Patch CLIENT = new Reflect.Patch("cold_sweat", "Cold Sweat client caches");
+    private static final Reflect.Patch FOOD_PLAYER = new Reflect.Patch("cold_sweat", "Cold Sweat FoodData.STORED_PLAYER");
 
     private static final Map<Level, CopyOnWriteArrayList<BlockEntity>> HEARTHS_BY_LEVEL = new ConcurrentHashMap<>();
     private static volatile boolean anyServerHearth = false;
@@ -138,6 +139,7 @@ public final class ColdSweatPatch {
             call("CAP_CACHE", "clearServer");
             call("TEMP_MODIFIER_IMMUNITIES", "clear");
         });
+        clearStoredFoodPlayer();
     }
 
     /** Render thread. Entries for the new level, if any, are simply recomputed. */
@@ -146,6 +148,17 @@ public final class ColdSweatPatch {
             call("CAP_CACHE", "clearClient");
             // Not split by side: an integrated server thread may be using this plain HashMap right now.
             if (!anyServerRunning) call("TEMP_MODIFIER_IMMUNITIES", "clear");
+        });
+        if (!anyServerRunning) clearStoredFoodPlayer();
+    }
+
+    /**
+     * Cold Sweat's {@code MixinLimitFoodRegen} assigns {@code FoodData.STORED_PLAYER} at HEAD of
+     * {@code FoodData.tick(Player)} and never clears it, pinning the last player (and integrated server).
+     */
+    private static void clearStoredFoodPlayer() {
+        FOOD_PLAYER.run(() -> {
+            Reflect.field(net.minecraft.world.food.FoodData.class, "STORED_PLAYER").set(null, null);
         });
     }
 

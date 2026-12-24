@@ -26,7 +26,10 @@ public final class LeakPatches {
     }
 
     private void commonSetup(FMLCommonSetupEvent event) {
-        event.enqueueWork(TetraticPatch::install);
+        event.enqueueWork(() -> {
+            TetraticPatch.install();
+            EcologicsPenguinPatch.install();
+        });
     }
 
     private void chunkUnloaded(ChunkEvent.Unload event) {
@@ -44,6 +47,8 @@ public final class LeakPatches {
         MainThreads.serverStopped();
         ZetaMemoPatch.clearCurrentThread();
         DistantHorizonsPatch.serverStopped();
+        DistantHorizonsPatch.clearPooledCheckouts();
         ColdSweatPatch.serverStopped();
+        LighterCitadelPatch.serverStopped();
     }
 }

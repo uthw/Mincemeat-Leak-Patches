@@ -24,6 +24,35 @@ final class ClientCachePatches {
     private static final Reflect.Patch XAERO_HOVER = new Reflect.Patch("xaeroworldmap", "Xaero's World Map hovered element");
     private static final Reflect.Patch FANCYMENU = new Reflect.Patch("fancymenu", "FancyMenu screen layers");
     private static final Reflect.Patch LIONFISH = new Reflect.Patch("lionfishapi", "lionfishapi model animators");
+    private static final Reflect.Patch CHAMELEON = new Reflect.Patch("cold_sweat", "Cold Sweat ChameleonModel entity");
+    private static final Reflect.Patch CRAFTING_TWEAKS = new Reflect.Patch("craftingtweaks", "CraftingTweaks unpleasantButton");
+    private static final Reflect.Patch SOPH_CORE = new Reflect.Patch("sophisticatedcore", "Sophisticated Core LinkerCraftingDiagnostics");
+    private static final Reflect.Patch BLUE_SKIES = new Reflect.Patch("blue_skies", "Blue Skies lastRidden");
+    private static final Reflect.Patch JADE_CREATE = new Reflect.Patch("jadeaddons", "Jade Create ContraptionExactBlockProvider cache");
+    private static final Reflect.Patch PNC_ARMOR = new Reflect.Patch("pneumaticcraft", "PneumaticCraft client armor handlers");
+    private static final Reflect.Patch STATIC_LEVEL_REFS = new Reflect.Patch("leakpatches", "Stale client level/player refs");
+
+    private static final String[][] DISCONNECT_STATIC_NULLS = {
+            {"com.macatmovie.livingwind.client.WindAudioManager", "previousLevel"},
+            {"com.macatmovie.livingwind.client.WindStreakSpawner", "previousLevel"},
+            {"com.macatmovie.livingwind.client.WindLeafSpawner", "previousLevel"},
+            {"com.macatmovie.livingwind.client.ParticleWaterProtection", "currentLevel"},
+            {"com.macatmovie.livingwind.client.WindShelter", "currentLevel"},
+            {"com.macatmovie.livingwind.client.shader.LivingWindEuphoriaUniforms", "cloudLevel"},
+            {"nx.pingwheel.common.core.GameContext", "lastWorld"},
+            {"com.duffopuffo.weatherglass.client.FogBlur", "lastLevel"},
+            {"com.duffopuffo.weatherglass.client.GlassBlocks", "checkedLevel"},
+            {"com.duffopuffo.weatherglass.client.DustBrush", "lastLevel"},
+            {"com.duffopuffo.weatherglass.client.FilmSprites", "frostLevel"},
+            {"com.duffopuffo.weatherglass.client.PlainGlass", "currentLevel"},
+            {"com.duffopuffo.weatherglass.client.FogRuns", "lastLevel"},
+            {"com.github.alexmodguy.alexscaves.client.ClientProxy", "lastBossLevel"},
+            {"com.euphoriapatches.euphoria_patcher.integration.iris.DimensionShaderRefresh", "lastLevel"},
+            {"com.lion.graveyard.entities.animation.AnimationPreviewClient", "lastWorld"},
+            {"com.misanthropy.collections_of_optimizations.core.SpreadEntityTicks", "owner"},
+            {"com.misanthropy.collections_of_optimizations.core.SpreadBlockEntityTicks", "owner"},
+            {"com.gitlab.cdagaming.craftpresence.CraftPresence", "player"},
+    };
 
     private ClientCachePatches() {}
 
@@ -35,6 +64,15 @@ final class ClientCachePatches {
         XAERO_HOVER.run(ClientCachePatches::xaeroHover);
         FANCYMENU.run(ClientCachePatches::fancyMenu);
         LIONFISH.run(ClientCachePatches::lionfish);
+        CHAMELEON.run(ClientCachePatches::chameleon);
+        SOPH_CORE.run(ClientCachePatches::sophisticatedCore);
+        BLUE_SKIES.run(ClientCachePatches::blueSkies);
+        JADE_CREATE.run(ClientCachePatches::jadeCreate);
+        if (leftWorld) {
+            CRAFTING_TWEAKS.run(ClientCachePatches::craftingTweaks);
+            PNC_ARMOR.run(ClientCachePatches::pneumaticCraft);
+            STATIC_LEVEL_REFS.run(ClientCachePatches::clearStaticRefsOnDisconnect);
+        }
     }
 
     /** Refilled by prepare()/prepareBlockOutline() every frame. */
@@ -108,6 +146,144 @@ final class ClientCachePatches {
                     if (animator != null) entity.set(animator, null);
                 }
             }
+        }
+    }
+
+    /** ChameleonModel stores the last rendered Chameleon entity, pinning the whole stale ClientLevel. */
+    private static void chameleon() throws ReflectiveOperationException {
+        Class<?> modelCls = Reflect.type("com.momosoftworks.coldsweat.client.renderer.model.entity.ChameleonModel");
+        if (!UnsafeAccess.isInitialized(modelCls)) return;
+        Field field = Reflect.field(modelCls, "chameleon");
+        Map<?, ?> renderers = ObfuscationReflectionHelper.getPrivateValue(EntityRenderDispatcher.class,
+                Minecraft.getInstance().getEntityRenderDispatcher(), "f_114362_");
+        for (Object renderer : renderers.values()) {
+            if (!(renderer instanceof RenderLayerParent<?, ?> parent)) continue;
+            Object model = parent.getModel();
+            if (model != null && modelCls.isInstance(model)) {
+                field.set(model, null);
+            }
+        }
+    }
+
+    /** CraftingTweaks' static unpleasantButton captures the last open Inventory/Furnace screen and LocalPlayer. */
+    private static void craftingTweaks() throws ReflectiveOperationException {
+        Class<?> cls = Reflect.type("net.blay09.mods.craftingtweaks.client.CraftingTweaksClient");
+        if (!UnsafeAccess.isInitialized(cls)) return;
+        Reflect.field(cls, "unpleasantButton").set(null, null);
+    }
+
+    /** Sophisticated Core keeps the last requested container menu statically, pinning LocalPlayer and ClientLevel. */
+    private static void sophisticatedCore() throws ReflectiveOperationException {
+        Class<?> cls = Reflect.type("net.p3pp3rf1y.sophisticatedcore.client.LinkerCraftingDiagnostics");
+        if (!UnsafeAccess.isInitialized(cls)) return;
+        Reflect.field(cls, "lastRequestedMenu").set(null, null);
+        Reflect.field(cls, "lastRequestedContainerId").setInt(null, -1);
+        Object diag = Reflect.field(cls, "DIAGNOSTICS").get(null);
+        if (diag instanceof Map<?, ?> map) {
+            map.clear();
+        }
+    }
+
+    /** Blue Skies stores the last ridden entity in a static field on ClientPacketListener. */
+    private static void blueSkies() throws ReflectiveOperationException {
+        Class<?> cls = Reflect.type("net.minecraft.client.multiplayer.ClientPacketListener");
+        try {
+            Field f = cls.getDeclaredField("blue_skies$lastRidden");
+            f.setAccessible(true);
+            f.set(null, null);
+        } catch (NoSuchFieldException ignored) {
+        }
+    }
+
+    /** Guava WeakAccessEntry keeps keys strongly referenced in its accessQueue until invalidated/cleaned. */
+    private static void jadeCreate() throws ReflectiveOperationException {
+        Class<?> cls = Reflect.type("snownee.jade.addon.create.ContraptionExactBlockProvider");
+        if (!UnsafeAccess.isInitialized(cls)) return;
+        Object instance = Reflect.field(cls, "INSTANCE").get(null);
+        if (instance == null) return;
+        Object cache = Reflect.field(cls, "accessorCache").get(instance);
+        if (cache != null) {
+            cache.getClass().getMethod("invalidateAll").invoke(cache);
+        }
+    }
+
+    /** Clears PneumaticCraft's cached client-side RemotePlayer/LocalPlayer handlers on disconnect. */
+    private static void pneumaticCraft() throws ReflectiveOperationException {
+        Class<?> cls = Reflect.type("me.desht.pneumaticcraft.common.pneumatic_armor.CommonArmorHandler");
+        if (!UnsafeAccess.isInitialized(cls)) return;
+        Object clientHandler = Reflect.field(cls, "clientHandler").get(null);
+        if (clientHandler == null) return;
+        Object map = Reflect.field(cls, "playerHandlers").get(clientHandler);
+        if (map instanceof Map<?, ?> handlers) {
+            handlers.clear();
+        }
+    }
+
+    /** Clears static ClientLevel/LocalPlayer/ClientPacketListener holders from various mods on disconnect. */
+    private static void clearStaticRefsOnDisconnect() {
+        for (String[] entry : DISCONNECT_STATIC_NULLS) {
+            try {
+                Class<?> cls = Class.forName(entry[0], false, ClientCachePatches.class.getClassLoader());
+                if (!UnsafeAccess.isInitialized(cls)) continue;
+                Field f = cls.getDeclaredField(entry[1]);
+                f.setAccessible(true);
+                f.set(null, null);
+            } catch (Throwable ignored) {
+            }
+        }
+        try {
+            Class<?> cpCls = Class.forName("com.gitlab.cdagaming.craftpresence.CraftPresence", false, ClientCachePatches.class.getClassLoader());
+            if (UnsafeAccess.isInitialized(cpCls)) {
+                Field serverField = cpCls.getDeclaredField("SERVER");
+                serverField.setAccessible(true);
+                Object server = serverField.get(null);
+                if (server != null) {
+                    Field connField = server.getClass().getDeclaredField("currentConnection");
+                    connField.setAccessible(true);
+                    connField.set(server, null);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            Class<?> xmCore = Class.forName("xaero.minimap.XaeroMinimapCore", false, ClientCachePatches.class.getClassLoader());
+            if (UnsafeAccess.isInitialized(xmCore)) {
+                Field sessionField = xmCore.getDeclaredField("currentSession");
+                sessionField.setAccessible(true);
+                Object session = sessionField.get(null);
+                if (session != null) {
+                    clearXaeroSessionRefs(session);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void clearXaeroSessionRefs(Object session) {
+        try {
+            Object wm = session.getClass().getMethod("getWaypointsManager").invoke(session);
+            if (wm == null) return;
+            try {
+                Object wsu = Reflect.field(wm.getClass(), "worldStateUpdater").get(wm);
+                if (wsu != null) Reflect.field(wsu.getClass(), "connection").set(wsu, null);
+            } catch (Throwable ignored) {}
+            try {
+                Object proc = Reflect.field(wm.getClass(), "processor").get(wm);
+                if (proc != null) {
+                    Object writer = Reflect.field(proc.getClass(), "minimapWriter").get(proc);
+                    if (writer != null) Reflect.inheritedField(writer.getClass(), "prevWorld").set(writer, null);
+                    Object rsu = Reflect.field(proc.getClass(), "radarStateUpdater").get(proc);
+                    if (rsu != null) Reflect.field(rsu.getClass(), "lastRenderEntity").set(rsu, null);
+                }
+            } catch (Throwable ignored) {}
+            try {
+                Object ws = Reflect.field(wm.getClass(), "waypointSession").get(wm);
+                if (ws != null) {
+                    Object dh = Reflect.field(ws.getClass(), "destinationHandler").get(ws);
+                    if (dh != null) Reflect.field(dh.getClass(), "renderEntity").set(dh, null);
+                }
+            } catch (Throwable ignored) {}
+        } catch (Throwable ignored) {
         }
     }
 }

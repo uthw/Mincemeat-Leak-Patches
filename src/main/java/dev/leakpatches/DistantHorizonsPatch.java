@@ -1,6 +1,8 @@
 package dev.leakpatches;
 
 import java.lang.reflect.Field;
+import java.util.Collection;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.locks.LockSupport;
 
@@ -11,6 +13,9 @@ public final class DistantHorizonsPatch {
     private static final Reflect.Patch GENERATORS = new Reflect.Patch(MOD, "DH world generators");
     private static final Reflect.Patch WAITING = new Reflect.Patch(MOD, "DH waiting chunks");
     private static final Reflect.Patch EVENTS = new Reflect.Patch(MOD, "DH render event params");
+    private static final Reflect.Patch POOLS = new Reflect.Patch(MOD, "DH phantom array pools");
+    private static final Reflect.Patch QUEUE = new Reflect.Patch(MOD, "DH chunkToLodBuilder queue");
+    private static final Reflect.Patch RENDER_PARAMS = new Reflect.Patch(MOD, "DH ClientApi.RENDER_PARAMS");
 
     /** Class, static event param, and the field in it that leads to the level. */
     private static final String[][] EVENT_PARAMS = {
@@ -41,6 +46,38 @@ public final class DistantHorizonsPatch {
         });
     }
 
+    /** Drops idle SoftReference checkouts (e.g. hundreds of MB of pooled LongArrayLists) when leaving a world. */
+    static void clearPooledCheckouts() {
+        POOLS.run(() -> {
+            Class<?> poolCls = Reflect.type(
+                    "com.seibel.distanthorizons.core.util.objects.pooling.PhantomArrayList.PhantomArrayListPool");
+            if (!UnsafeAccess.isInitialized(poolCls)) return;
+            List<?> pools = (List<?>) Reflect.field(poolCls, "POOL_LIST").get(null);
+            if (pools == null || pools.isEmpty()) return;
+            Field queueField = Reflect.field(poolCls, "pooledCheckoutsRefs");
+            for (int i = 0; i < pools.size(); i++) {
+                Object pool = pools.get(i);
+                if (pool == null) continue;
+                Object queue = queueField.get(pool);
+                if (queue instanceof Collection<?> col) {
+                    col.clear();
+                }
+            }
+        });
+    }
+
+    /** Drops queued ChunkUpdateData/FullDataSourceV2 jobs (which can pin hundreds of MB of LevelChunks) on disconnect. */
+    static void clearChunkToLodQueue() {
+        QUEUE.run(() -> {
+            Class<?> utilCls = Reflect.type("com.seibel.distanthorizons.core.util.threading.ThreadPoolUtil");
+            if (!UnsafeAccess.isInitialized(utilCls)) return;
+            Object pool = Reflect.field(utilCls, "chunkToLodBuilderThreadPool").get(null);
+            if (pool != null) {
+                pool.getClass().getMethod("clearQueue").invoke(pool);
+            }
+        });
+    }
+
     /** Render thread. These reusable objects keep the last rendered level; DH refills them before every use. */
     static void clearRenderEvents() {
         EVENTS.run(() -> {
@@ -51,6 +88,15 @@ public final class DistantHorizonsPatch {
                 Object param = f.get(null);
                 if (param != null) Reflect.inheritedField(param.getClass(), entry[2]).set(param, null);
             }
+        });
+        RENDER_PARAMS.run(() -> {
+            Class<?> apiCls = Reflect.type("com.seibel.distanthorizons.core.api.internal.ClientApi");
+            if (!UnsafeAccess.isInitialized(apiCls)) return;
+            Object rp = Reflect.field(apiCls, "RENDER_PARAMS").get(null);
+            if (rp == null) return;
+            Reflect.field(rp.getClass(), "dhClientLevel").set(rp, null);
+            Reflect.field(rp.getClass(), "clientLevelWrapper").set(rp, null);
+            Reflect.field(rp.getClass(), "renderBufferHandler").set(rp, null);
         });
     }
 

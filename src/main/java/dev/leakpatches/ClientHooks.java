@@ -43,12 +43,18 @@ public final class ClientHooks {
         if (levelChanged) {
             if (hadLevel) {
                 DistantHorizonsPatch.clearRenderEvents();
+                EmberlensPatch.clearParserCaches();
                 GeckoLibRendererPatch.clientLevelChanged();
                 MolangPatch.clientLevelChanged();
                 ClientCachePatches.levelChanged(level == null);
                 ColdSweatPatch.clientLevelChanged(singleplayer);
                 // With no level there is nothing left to wait for, in multiplayer either.
-                if (level == null) DistantHorizonsPatch.discardWaitingChunks();
+                if (level == null) {
+                    DistantHorizonsPatch.discardWaitingChunks();
+                    DistantHorizonsPatch.clearChunkToLodQueue();
+                    DistantHorizonsPatch.clearPooledCheckouts();
+                    EmberlensPatch.clearFlywheelOwnerIfUnused();
+                }
             }
             lastLevel = new WeakReference<>(level);
             hadLevel = level != null;
