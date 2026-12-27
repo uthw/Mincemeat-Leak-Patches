@@ -136,21 +136,25 @@ public final class DiskFeatureOptimizer {
         int z = pos.getZ();
         cache.reset(level, x, z, minY, maxY);
 
-        boolean placed = false;
-        Node target = compiled.target;
-        CompiledRule[] rules = compiled.rules;
-        BlockStateProvider fallback = compiled.fallback;
-        for (int y = maxY; y > minY; --y) {
-            pos.setY(y);
-            if (eval(target, cache, x, y, z)) {
-                BlockState placedState = evalProvider(rules, fallback, cache, random, pos, x, y, z);
-                level.setBlock(pos, placedState, 2);
-                cache.putZeroOffset(y, placedState);
-                feature.leakpatches$markAbove(level, pos);
-                placed = true;
+        try {
+            boolean placed = false;
+            Node target = compiled.target;
+            CompiledRule[] rules = compiled.rules;
+            BlockStateProvider fallback = compiled.fallback;
+            for (int y = maxY; y > minY; --y) {
+                pos.setY(y);
+                if (eval(target, cache, x, y, z)) {
+                    BlockState placedState = evalProvider(rules, fallback, cache, random, pos, x, y, z);
+                    level.setBlock(pos, placedState, 2);
+                    cache.putZeroOffset(y, placedState);
+                    feature.leakpatches$markAbove(level, pos);
+                    placed = true;
+                }
             }
+            return placed;
+        } finally {
+            cache.clear();
         }
-        return placed;
     }
 
     private static CompiledDisk getCompiled(DiskConfiguration config) {
@@ -566,6 +570,12 @@ public final class DiskFeatureOptimizer {
                 java.util.Arrays.fill(this.stamps, 0);
                 this.stamp = 1;
             }
+        }
+
+        void clear() {
+            this.level = null;
+            this.chunk = null;
+            this.sections = null;
         }
 
         BlockPos setScratch(int x, int y, int z) {

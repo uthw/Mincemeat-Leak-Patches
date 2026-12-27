@@ -23,8 +23,13 @@ import net.minecraft.world.level.block.entity.BlockEntity;
  */
 public final class ColdSweatPatch {
     private static final String MANAGER = "com.momosoftworks.coldsweat.common.capability.handler.EntityTempManager";
+    private static final String SHEARABLE_FUR = "com.momosoftworks.coldsweat.common.capability.handler.ShearableFurManager";
+    private static final String ANIMATION_MANAGER = "com.momosoftworks.coldsweat.client.renderer.animation.AnimationManager";
     private static final Reflect.Patch SERVER = new Reflect.Patch("cold_sweat", "Cold Sweat server caches");
     private static final Reflect.Patch CLIENT = new Reflect.Patch("cold_sweat", "Cold Sweat client caches");
+    private static final Reflect.Patch SHEARABLE_SERVER = new Reflect.Patch("cold_sweat", "Cold Sweat ShearableFurManager server cache");
+    private static final Reflect.Patch SHEARABLE_CLIENT = new Reflect.Patch("cold_sweat", "Cold Sweat ShearableFurManager client cache");
+    private static final Reflect.Patch ANIMATIONS = new Reflect.Patch("cold_sweat", "Cold Sweat AnimationManager maps");
     private static final Reflect.Patch FOOD_PLAYER = new Reflect.Patch("cold_sweat", "Cold Sweat FoodData.STORED_PLAYER");
 
     private static final Map<Level, CopyOnWriteArrayList<BlockEntity>> HEARTHS_BY_LEVEL = new ConcurrentHashMap<>();
@@ -139,6 +144,7 @@ public final class ColdSweatPatch {
             call("CAP_CACHE", "clearServer");
             call("TEMP_MODIFIER_IMMUNITIES", "clear");
         });
+        SHEARABLE_SERVER.run(() -> callIfInitialized(SHEARABLE_FUR, "CAP_CACHE", "clearServer"));
         clearStoredFoodPlayer();
     }
 
@@ -149,7 +155,29 @@ public final class ColdSweatPatch {
             // Not split by side: an integrated server thread may be using this plain HashMap right now.
             if (!anyServerRunning) call("TEMP_MODIFIER_IMMUNITIES", "clear");
         });
+        SHEARABLE_CLIENT.run(() -> callIfInitialized(SHEARABLE_FUR, "CAP_CACHE", "clearClient"));
+        ANIMATIONS.run(ColdSweatPatch::clearAnimationMaps);
         if (!anyServerRunning) clearStoredFoodPlayer();
+    }
+
+    private static void clearAnimationMaps() throws ReflectiveOperationException {
+        Class<?> cls = Reflect.type(ANIMATION_MANAGER);
+        if (!UnsafeAccess.isInitialized(cls)) return;
+        for (String name : new String[] {"ANIMATION_TIMERS", "ANIMATION_STATES"}) {
+            Object map = Reflect.field(cls, name).get(null);
+            if (map instanceof Map<?, ?> m) {
+                m.clear();
+            }
+        }
+    }
+
+    private static void callIfInitialized(String owner, String field, String method) throws ReflectiveOperationException {
+        Class<?> cls = Reflect.type(owner);
+        if (!UnsafeAccess.isInitialized(cls)) return;
+        Object cache = Reflect.field(cls, field).get(null);
+        if (cache != null) {
+            cache.getClass().getMethod(method).invoke(cache);
+        }
     }
 
     /**

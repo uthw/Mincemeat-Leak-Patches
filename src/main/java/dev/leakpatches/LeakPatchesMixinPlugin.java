@@ -15,11 +15,14 @@ import org.objectweb.asm.tree.FrameNode;
 import org.objectweb.asm.tree.IincInsnNode;
 import org.objectweb.asm.tree.InsnList;
 import org.objectweb.asm.tree.InsnNode;
+import org.objectweb.asm.tree.IntInsnNode;
 import org.objectweb.asm.tree.InvokeDynamicInsnNode;
 import org.objectweb.asm.tree.JumpInsnNode;
 import org.objectweb.asm.tree.LabelNode;
+import org.objectweb.asm.tree.LdcInsnNode;
 import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
+import org.objectweb.asm.tree.FieldNode;
 import org.objectweb.asm.tree.TypeInsnNode;
 import org.objectweb.asm.tree.VarInsnNode;
 import org.slf4j.Logger;
@@ -104,9 +107,6 @@ public final class LeakPatchesMixinPlugin implements IMixinConfigPlugin {
         }
         if (mixin.endsWith(".GalosphereBiomeReagentHandlerMixin")) return hasMod("galosphere");
         if (mixin.endsWith(".LodestoneBlockHelperMixin")) return hasMod("lodestone");
-        if (mixin.endsWith(".DhAbstractChunkyAccessorMixin")) {
-            return hasMod("distanthorizons") && hasMod("chunky");
-        }
         if (mixin.endsWith(".DhAbstractLodRequestStateMixin")
                 || mixin.endsWith(".DhChunkUpdateQueueManagerMixin")) {
             return hasMod("distanthorizons");
@@ -127,6 +127,18 @@ public final class LeakPatchesMixinPlugin implements IMixinConfigPlugin {
         }
         if (mixin.endsWith(".DhVanillaFadeRendererMixin")) {
             return hasMod("distanthorizons");
+        }
+        if (mixin.endsWith(".SodiumDynamicLightsMixin")) {
+            return hasMod("sodiumdynamiclights");
+        }
+        if (mixin.endsWith(".SdlLightDataAccessMixin")) {
+            return hasMod("sodiumdynamiclights") && hasMod("embeddium");
+        }
+        if (mixin.endsWith(".IrisItemBlockRenderTypesFastMixin")) {
+            return hasMod("oculus");
+        }
+        if (mixin.endsWith(".EbeBlockStateRenderShapeMixin")) {
+            return hasMod("enhancedblockentities");
         }
         return true;
     }
@@ -168,8 +180,503 @@ public final class LeakPatchesMixinPlugin implements IMixinConfigPlugin {
             addDhDebounceBackoff(node);
         } else if (mixin.endsWith(".SupplementariesTextUtilsMixin")) {
             skipTextUtilsClinitSplit(node);
+        } else if (mixin.endsWith(".SodiumDynamicLightsMixin")) {
+            patchSodiumDynamicLights(node);
+        } else if (mixin.endsWith(".SdlLightDataAccessMixin")) {
+            patchSdlLightDataAccess(node);
+        } else if (mixin.endsWith(".IrisItemBlockRenderTypesFastMixin")) {
+            patchIrisItemBlockRenderTypes(node);
+        } else if (mixin.endsWith(".EbeBlockStateRenderShapeMixin")) {
+            patchEbeBlockStateRenderShape(node);
         }
         LOGGER.info("Patched {}", target);
+    }
+
+    /**
+     * Replaces {@code SodiumDynamicLights.getDynamicLightLevel(BlockPos)}'s locked
+     * {@code HashMap$KeyIterator} loop with a lock-free volatile array snapshot rebuilt on write.
+     */
+    private static void patchSodiumDynamicLights(ClassNode node) {
+        final String owner = "toni/sodiumdynamiclights/SodiumDynamicLights";
+        final String srcType = "toni/sodiumdynamiclights/DynamicLightSource";
+        final String snapField = "leakpatches$sourcesSnapshot";
+        final String snapDesc = "[Ltoni/sodiumdynamiclights/DynamicLightSource;";
+        final String rebuildName = "leakpatches$rebuildSnapshot";
+
+        boolean hasSet = false;
+        boolean hasLock = false;
+        for (FieldNode f : node.fields) {
+            if ("dynamicLightSources".equals(f.name) && "Ljava/util/Set;".equals(f.desc)) hasSet = true;
+            if ("lightSourcesLock".equals(f.name)
+                    && "Ljava/util/concurrent/locks/ReentrantReadWriteLock;".equals(f.desc)) hasLock = true;
+            if (snapField.equals(f.name)) return;
+        }
+        if (!hasSet || !hasLock) {
+            LOGGER.warn("SodiumDynamicLights fields changed; skipping snapshot patch");
+            return;
+        }
+
+        MethodNode getter = null;
+        int mutators = 0;
+        for (MethodNode m : node.methods) {
+            if ("getDynamicLightLevel".equals(m.name)
+                    && "(Lnet/minecraft/core/BlockPos;)D".equals(m.desc)) {
+                getter = m;
+            } else if (("addLightSource".equals(m.name) || "removeLightSource".equals(m.name)
+                    || "clearLightSources".equals(m.name))) {
+                mutators++;
+            }
+        }
+        if (getter == null || mutators < 3) {
+            LOGGER.warn("SodiumDynamicLights methods changed; skipping snapshot patch");
+            return;
+        }
+
+        node.fields.add(new FieldNode(Opcodes.ACC_PRIVATE | Opcodes.ACC_VOLATILE, snapField, snapDesc, null, null));
+
+        MethodNode rebuild = new MethodNode(Opcodes.ACC_PRIVATE, rebuildName, "()V", null, null);
+        LabelNode nonEmpty = new LabelNode();
+        InsnList ri = rebuild.instructions;
+        ri.add(new VarInsnNode(Opcodes.ALOAD, 0));
+        ri.add(new FieldInsnNode(Opcodes.GETFIELD, owner, "dynamicLightSources", "Ljava/util/Set;"));
+        ri.add(new VarInsnNode(Opcodes.ASTORE, 1));
+        ri.add(new VarInsnNode(Opcodes.ALOAD, 1));
+        ri.add(new MethodInsnNode(Opcodes.INVOKEINTERFACE, "java/util/Set", "size", "()I", true));
+        ri.add(new VarInsnNode(Opcodes.ISTORE, 2));
+        ri.add(new VarInsnNode(Opcodes.ILOAD, 2));
+        ri.add(new JumpInsnNode(Opcodes.IFNE, nonEmpty));
+        ri.add(new VarInsnNode(Opcodes.ALOAD, 0));
+        ri.add(new InsnNode(Opcodes.ACONST_NULL));
+        ri.add(new FieldInsnNode(Opcodes.PUTFIELD, owner, snapField, snapDesc));
+        ri.add(new InsnNode(Opcodes.RETURN));
+        ri.add(nonEmpty);
+        ri.add(new FrameNode(Opcodes.F_APPEND, 2, new Object[] {"java/util/Set", Opcodes.INTEGER}, 0, null));
+        ri.add(new VarInsnNode(Opcodes.ALOAD, 0));
+        ri.add(new VarInsnNode(Opcodes.ALOAD, 1));
+        ri.add(new VarInsnNode(Opcodes.ILOAD, 2));
+        ri.add(new TypeInsnNode(Opcodes.ANEWARRAY, srcType));
+        ri.add(new MethodInsnNode(
+                Opcodes.INVOKEINTERFACE, "java/util/Set", "toArray", "([Ljava/lang/Object;)[Ljava/lang/Object;", true));
+        ri.add(new TypeInsnNode(Opcodes.CHECKCAST, snapDesc));
+        ri.add(new FieldInsnNode(Opcodes.PUTFIELD, owner, snapField, snapDesc));
+        ri.add(new InsnNode(Opcodes.RETURN));
+        rebuild.maxLocals = 3;
+        rebuild.maxStack = 3;
+        node.methods.add(rebuild);
+
+        int hooked = 0;
+        for (MethodNode m : node.methods) {
+            if (!"addLightSource".equals(m.name)
+                    && !"removeLightSource".equals(m.name)
+                    && !"clearLightSources".equals(m.name)) {
+                continue;
+            }
+            for (AbstractInsnNode insn = m.instructions.getFirst(); insn != null; insn = insn.getNext()) {
+                if (insn instanceof MethodInsnNode mi
+                        && "java/util/concurrent/locks/ReentrantReadWriteLock$WriteLock".equals(mi.owner)
+                        && "unlock".equals(mi.name)
+                        && "()V".equals(mi.desc)) {
+                    // Insert right before the read-lock/write-lock reload sequence: find aload_0 preceding unlock
+                    AbstractInsnNode anchor = insn;
+                    for (int k = 0; k < 6 && anchor != null; k++) {
+                        anchor = anchor.getPrevious();
+                        if (anchor instanceof VarInsnNode vi && vi.getOpcode() == Opcodes.ALOAD && vi.var == 0) {
+                            break;
+                        }
+                    }
+                    if (anchor instanceof VarInsnNode vi
+                            && vi.getOpcode() == Opcodes.ALOAD
+                            && vi.var == 0) {
+                        InsnList call = new InsnList();
+                        call.add(new VarInsnNode(Opcodes.ALOAD, 0));
+                        call.add(new MethodInsnNode(Opcodes.INVOKESPECIAL, owner, rebuildName, "()V", false));
+                        m.instructions.insertBefore(anchor, call);
+                        hooked++;
+                    }
+                    break;
+                }
+            }
+        }
+        if (hooked < 3) {
+            LOGGER.warn("Only hooked {} SodiumDynamicLights mutator unlock site(s); leaving getter untouched", hooked);
+            return;
+        }
+
+        getter.instructions.clear();
+        getter.tryCatchBlocks.clear();
+        getter.localVariables = null;
+        LabelNode loopInit = new LabelNode();
+        LabelNode loopCond = new LabelNode();
+        LabelNode loopDone = new LabelNode();
+        InsnList gi = getter.instructions;
+        gi.add(new VarInsnNode(Opcodes.ALOAD, 0));
+        gi.add(new FieldInsnNode(Opcodes.GETFIELD, owner, snapField, snapDesc));
+        gi.add(new VarInsnNode(Opcodes.ASTORE, 2));
+        gi.add(new VarInsnNode(Opcodes.ALOAD, 2));
+        gi.add(new JumpInsnNode(Opcodes.IFNONNULL, loopInit));
+        gi.add(new InsnNode(Opcodes.DCONST_0));
+        gi.add(new InsnNode(Opcodes.DRETURN));
+        gi.add(loopInit);
+        gi.add(new FrameNode(Opcodes.F_APPEND, 1, new Object[] {snapDesc}, 0, null));
+        gi.add(new InsnNode(Opcodes.DCONST_0));
+        gi.add(new VarInsnNode(Opcodes.DSTORE, 3));
+        gi.add(new InsnNode(Opcodes.ICONST_0));
+        gi.add(new VarInsnNode(Opcodes.ISTORE, 5));
+        gi.add(loopCond);
+        gi.add(new FrameNode(Opcodes.F_APPEND, 2, new Object[] {Opcodes.DOUBLE, Opcodes.INTEGER}, 0, null));
+        gi.add(new VarInsnNode(Opcodes.ILOAD, 5));
+        gi.add(new VarInsnNode(Opcodes.ALOAD, 2));
+        gi.add(new InsnNode(Opcodes.ARRAYLENGTH));
+        gi.add(new JumpInsnNode(Opcodes.IF_ICMPGE, loopDone));
+        gi.add(new VarInsnNode(Opcodes.ALOAD, 1));
+        gi.add(new VarInsnNode(Opcodes.ALOAD, 2));
+        gi.add(new VarInsnNode(Opcodes.ILOAD, 5));
+        gi.add(new InsnNode(Opcodes.AALOAD));
+        gi.add(new VarInsnNode(Opcodes.DLOAD, 3));
+        gi.add(new MethodInsnNode(
+                Opcodes.INVOKESTATIC,
+                owner,
+                "maxDynamicLightLevel",
+                "(Lnet/minecraft/core/BlockPos;Ltoni/sodiumdynamiclights/DynamicLightSource;D)D",
+                false));
+        gi.add(new VarInsnNode(Opcodes.DSTORE, 3));
+        gi.add(new IincInsnNode(5, 1));
+        gi.add(new JumpInsnNode(Opcodes.GOTO, loopCond));
+        gi.add(loopDone);
+        gi.add(new FrameNode(Opcodes.F_SAME, 0, null, 0, null));
+        gi.add(new VarInsnNode(Opcodes.DLOAD, 3));
+        gi.add(new InsnNode(Opcodes.DCONST_0));
+        gi.add(new LdcInsnNode(Double.valueOf(15.0)));
+        gi.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "net/minecraft/util/Mth", "m_14008_", "(DDD)D", false));
+        gi.add(new InsnNode(Opcodes.DRETURN));
+        getter.maxLocals = 6;
+        getter.maxStack = 6;
+        LOGGER.info("Installed lock-free snapshot array on SodiumDynamicLights ({} mutators hooked)", hooked);
+    }
+
+    /**
+     * Replaces SodiumDynamicLights's cancellable {@code CallbackInfoReturnable<Integer>} return
+     * inject on {@code LightDataAccess.getLightmap(int)} with a direct primitive {@code int} call.
+     */
+    private static void patchSdlLightDataAccess(ClassNode node) {
+        final String owner = "me/jellysquid/mods/sodium/client/model/light/data/LightDataAccess";
+        for (MethodNode m : node.methods) {
+            if (!"getLightmap".equals(m.name) || !"(I)I".equals(m.desc)) {
+                continue;
+            }
+            boolean hasSdl = false;
+            boolean hasOtherHandler = false;
+            for (AbstractInsnNode insn = m.instructions.getFirst(); insn != null; insn = insn.getNext()) {
+                if (insn instanceof MethodInsnNode mi && mi.name.contains("handler$")) {
+                    if (mi.name.contains("sodiumdynamiclights$getLightmap")) {
+                        hasSdl = true;
+                    } else {
+                        hasOtherHandler = true;
+                    }
+                }
+            }
+            if (!hasSdl || hasOtherHandler) {
+                return;
+            }
+            m.instructions.clear();
+            m.tryCatchBlocks.clear();
+            m.localVariables = null;
+            LabelNode retLabel = new LabelNode();
+            InsnList il = m.instructions;
+            il.add(new VarInsnNode(Opcodes.ILOAD, 0));
+            il.add(new MethodInsnNode(Opcodes.INVOKESTATIC, owner, "unpackBL", "(I)I", false));
+            il.add(new VarInsnNode(Opcodes.ILOAD, 0));
+            il.add(new MethodInsnNode(Opcodes.INVOKESTATIC, owner, "unpackLU", "(I)I", false));
+            il.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "java/lang/Math", "max", "(II)I", false));
+            il.add(new VarInsnNode(Opcodes.ILOAD, 0));
+            il.add(new MethodInsnNode(Opcodes.INVOKESTATIC, owner, "unpackSL", "(I)I", false));
+            il.add(new MethodInsnNode(
+                    Opcodes.INVOKESTATIC, "net/minecraft/client/renderer/LightTexture", "m_109885_", "(II)I", false));
+            il.add(new VarInsnNode(Opcodes.ISTORE, 1));
+            il.add(new MethodInsnNode(
+                    Opcodes.INVOKESTATIC,
+                    "toni/sodiumdynamiclights/SodiumDynamicLights",
+                    "get",
+                    "()Ltoni/sodiumdynamiclights/SodiumDynamicLights;",
+                    false));
+            il.add(new VarInsnNode(Opcodes.ASTORE, 2));
+            il.add(new VarInsnNode(Opcodes.ALOAD, 2));
+            il.add(new FieldInsnNode(
+                    Opcodes.GETFIELD,
+                    "toni/sodiumdynamiclights/SodiumDynamicLights",
+                    "config",
+                    "Ltoni/sodiumdynamiclights/DynamicLightsConfig;"));
+            il.add(new MethodInsnNode(
+                    Opcodes.INVOKEVIRTUAL,
+                    "toni/sodiumdynamiclights/DynamicLightsConfig",
+                    "getDynamicLightsMode",
+                    "()Ltoni/sodiumdynamiclights/DynamicLightsMode;",
+                    false));
+            il.add(new MethodInsnNode(
+                    Opcodes.INVOKEVIRTUAL,
+                    "toni/sodiumdynamiclights/DynamicLightsMode",
+                    "isEnabled",
+                    "()Z",
+                    false));
+            il.add(new JumpInsnNode(Opcodes.IFEQ, retLabel));
+            il.add(new VarInsnNode(Opcodes.ILOAD, 0));
+            il.add(new IntInsnNode(Opcodes.BIPUSH, 30));
+            il.add(new InsnNode(Opcodes.IUSHR));
+            il.add(new InsnNode(Opcodes.ICONST_1));
+            il.add(new InsnNode(Opcodes.IAND));
+            il.add(new JumpInsnNode(Opcodes.IFNE, retLabel));
+            il.add(new FieldInsnNode(
+                    Opcodes.GETSTATIC,
+                    "toni/sodiumdynamiclights/util/SodiumDynamicLightHandler",
+                    "POS",
+                    "Ljava/lang/ThreadLocal;"));
+            il.add(new MethodInsnNode(
+                    Opcodes.INVOKEVIRTUAL, "java/lang/ThreadLocal", "get", "()Ljava/lang/Object;", false));
+            il.add(new TypeInsnNode(Opcodes.CHECKCAST, "net/minecraft/core/BlockPos"));
+            il.add(new VarInsnNode(Opcodes.ILOAD, 0));
+            il.add(new VarInsnNode(Opcodes.ILOAD, 1));
+            il.add(new MethodInsnNode(
+                    Opcodes.INVOKESTATIC,
+                    "toni/sodiumdynamiclights/util/SodiumDynamicLightHandler",
+                    "getLightmap",
+                    "(Lnet/minecraft/core/BlockPos;II)I",
+                    true));
+            il.add(new InsnNode(Opcodes.IRETURN));
+            il.add(retLabel);
+            il.add(new FrameNode(
+                    Opcodes.F_APPEND,
+                    2,
+                    new Object[] {Opcodes.INTEGER, "toni/sodiumdynamiclights/SodiumDynamicLights"},
+                    0,
+                    null));
+            il.add(new VarInsnNode(Opcodes.ILOAD, 1));
+            il.add(new InsnNode(Opcodes.IRETURN));
+            m.maxLocals = 3;
+            m.maxStack = 4;
+            LOGGER.info("Removed CallbackInfoReturnable allocation from LightDataAccess.getLightmap");
+            return;
+        }
+    }
+
+    /**
+     * Replaces Iris/Emberlens's cancellable {@code CallbackInfoReturnable} HEAD inject on
+     * {@code ItemBlockRenderTypes.getRenderLayers(BlockState)} with a direct helper call.
+     */
+    private static void patchIrisItemBlockRenderTypes(ClassNode node) {
+        final String owner = "net/minecraft/client/renderer/ItemBlockRenderTypes";
+        final String helperName = "leakpatches$irisCustomLayers";
+        final String helperDesc =
+                "(Lnet/minecraft/world/level/block/state/BlockState;)Lnet/minecraftforge/client/ChunkRenderTypeSet;";
+        for (MethodNode m : node.methods) {
+            if (!"getRenderLayers".equals(m.name) || !helperDesc.equals(m.desc)) {
+                continue;
+            }
+            if (!stripHeadCirInject(m, "iris$setCustomRenderType")) {
+                return;
+            }
+            MethodNode helper = new MethodNode(Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC, helperName, helperDesc, null, null);
+            LabelNode retNull = new LabelNode();
+            InsnList hi = helper.instructions;
+            hi.add(new FieldInsnNode(
+                    Opcodes.GETSTATIC,
+                    "net/irisshaders/iris/shaderpack/materialmap/WorldRenderingSettings",
+                    "INSTANCE",
+                    "Lnet/irisshaders/iris/shaderpack/materialmap/WorldRenderingSettings;"));
+            hi.add(new MethodInsnNode(
+                    Opcodes.INVOKEVIRTUAL,
+                    "net/irisshaders/iris/shaderpack/materialmap/WorldRenderingSettings",
+                    "getBlockTypeIds",
+                    "()Ljava/util/Map;",
+                    false));
+            hi.add(new VarInsnNode(Opcodes.ASTORE, 1));
+            hi.add(new VarInsnNode(Opcodes.ALOAD, 1));
+            hi.add(new JumpInsnNode(Opcodes.IFNULL, retNull));
+            hi.add(new VarInsnNode(Opcodes.ALOAD, 1));
+            hi.add(new FieldInsnNode(
+                    Opcodes.GETSTATIC,
+                    "net/minecraftforge/registries/ForgeRegistries",
+                    "BLOCKS",
+                    "Lnet/minecraftforge/registries/IForgeRegistry;"));
+            hi.add(new VarInsnNode(Opcodes.ALOAD, 0));
+            hi.add(new MethodInsnNode(
+                    Opcodes.INVOKEVIRTUAL,
+                    "net/minecraft/world/level/block/state/BlockState",
+                    "m_60734_",
+                    "()Lnet/minecraft/world/level/block/Block;",
+                    false));
+            hi.add(new MethodInsnNode(
+                    Opcodes.INVOKEINTERFACE,
+                    "net/minecraftforge/registries/IForgeRegistry",
+                    "getDelegateOrThrow",
+                    "(Ljava/lang/Object;)Lnet/minecraft/core/Holder$Reference;",
+                    true));
+            hi.add(new MethodInsnNode(
+                    Opcodes.INVOKEINTERFACE,
+                    "java/util/Map",
+                    "get",
+                    "(Ljava/lang/Object;)Ljava/lang/Object;",
+                    true));
+            hi.add(new TypeInsnNode(Opcodes.CHECKCAST, "net/minecraftforge/client/ChunkRenderTypeSet"));
+            hi.add(new InsnNode(Opcodes.ARETURN));
+            hi.add(retNull);
+            hi.add(new FrameNode(Opcodes.F_APPEND, 1, new Object[] {"java/util/Map"}, 0, null));
+            hi.add(new InsnNode(Opcodes.ACONST_NULL));
+            hi.add(new InsnNode(Opcodes.ARETURN));
+            helper.maxLocals = 2;
+            helper.maxStack = 3;
+            node.methods.add(helper);
+
+            LabelNode skip = new LabelNode();
+            InsnList head = new InsnList();
+            head.add(new VarInsnNode(Opcodes.ALOAD, 0));
+            head.add(new MethodInsnNode(Opcodes.INVOKESTATIC, owner, helperName, helperDesc, false));
+            head.add(new InsnNode(Opcodes.DUP));
+            head.add(new JumpInsnNode(Opcodes.IFNULL, skip));
+            head.add(new InsnNode(Opcodes.ARETURN));
+            head.add(skip);
+            head.add(new FrameNode(
+                    Opcodes.F_SAME1, 0, null, 1, new Object[] {"net/minecraftforge/client/ChunkRenderTypeSet"}));
+            head.add(new InsnNode(Opcodes.POP));
+            m.instructions.insert(head);
+            m.maxStack = Math.max(m.maxStack, 3);
+            LOGGER.info("Removed CallbackInfoReturnable allocation from ItemBlockRenderTypes.getRenderLayers");
+            return;
+        }
+    }
+
+    /**
+     * Replaces Enhanced Block Entities's cancellable {@code CallbackInfoReturnable} HEAD inject on
+     * {@code BlockBehaviour$BlockStateBase.getRenderShape()} with a direct {@code Set.contains} check.
+     */
+    private static void patchEbeBlockStateRenderShape(ClassNode node) {
+        final String owner = "net/minecraft/world/level/block/state/BlockBehaviour$BlockStateBase";
+        for (MethodNode m : node.methods) {
+            if (!"m_60799_".equals(m.name) || !"()Lnet/minecraft/world/level/block/RenderShape;".equals(m.desc)) {
+                continue;
+            }
+            if (!stripHeadCirInject(m, "enhanced_bes$overrideRenderType")) {
+                return;
+            }
+            LabelNode skip = new LabelNode();
+            InsnList head = new InsnList();
+            head.add(new FieldInsnNode(
+                    Opcodes.GETSTATIC,
+                    "foundationgames/enhancedblockentities/EnhancedBlockEntityRegistry",
+                    "BLOCKS",
+                    "Ljava/util/Set;"));
+            head.add(new VarInsnNode(Opcodes.ALOAD, 0));
+            head.add(new MethodInsnNode(
+                    Opcodes.INVOKEVIRTUAL, owner, "m_60734_", "()Lnet/minecraft/world/level/block/Block;", false));
+            head.add(new MethodInsnNode(
+                    Opcodes.INVOKEINTERFACE, "java/util/Set", "contains", "(Ljava/lang/Object;)Z", true));
+            head.add(new JumpInsnNode(Opcodes.IFEQ, skip));
+            head.add(new FieldInsnNode(
+                    Opcodes.GETSTATIC,
+                    "net/minecraft/world/level/block/RenderShape",
+                    "ENTITYBLOCK_ANIMATED",
+                    "Lnet/minecraft/world/level/block/RenderShape;"));
+            head.add(new InsnNode(Opcodes.ARETURN));
+            head.add(skip);
+            head.add(new FrameNode(Opcodes.F_SAME, 0, null, 0, null));
+            m.instructions.insert(head);
+            m.maxStack = Math.max(m.maxStack, 2);
+            LOGGER.info("Removed CallbackInfoReturnable allocation from BlockStateBase.getRenderShape");
+            return;
+        }
+    }
+
+    /**
+     * Strips a single leading Mixin {@code @Inject(at = HEAD, cancellable = true)} block calling
+     * {@code handlerSubstring} if it is the sole handler in {@code m} and its {@code cir} local is
+     * unused after the skip target. Returns {@code true} if stripped.
+     */
+    private static boolean stripHeadCirInject(MethodNode m, String handlerSubstring) {
+        final String cirType = "org/spongepowered/asm/mixin/injection/callback/CallbackInfoReturnable";
+        MethodInsnNode handlerCall = null;
+        int handlerCount = 0;
+        for (AbstractInsnNode insn = m.instructions.getFirst(); insn != null; insn = insn.getNext()) {
+            if (insn instanceof MethodInsnNode mi && mi.name.contains("handler$")) {
+                handlerCount++;
+                if (mi.name.contains(handlerSubstring)) {
+                    handlerCall = mi;
+                }
+            }
+        }
+        if (handlerCall == null || handlerCount != 1) {
+            return false;
+        }
+        // Find the leading NEW CallbackInfoReturnable before handlerCall.
+        AbstractInsnNode newCir = handlerCall;
+        while (newCir != null) {
+            if (newCir instanceof TypeInsnNode ti
+                    && ti.getOpcode() == Opcodes.NEW
+                    && cirType.equals(ti.desc)) {
+                break;
+            }
+            newCir = newCir.getPrevious();
+        }
+        if (newCir == null) {
+            return false;
+        }
+        // Find the IFEQ skipLabel after handlerCall following isCancelled().
+        JumpInsnNode ifEq = null;
+        int cirSlot = -1;
+        for (AbstractInsnNode cur = handlerCall.getPrevious(); cur != null && cur != newCir; cur = cur.getPrevious()) {
+            if (cur instanceof VarInsnNode vi && (vi.getOpcode() == Opcodes.ALOAD || vi.getOpcode() == Opcodes.ASTORE)) {
+                cirSlot = vi.var;
+                break;
+            }
+        }
+        for (AbstractInsnNode cur = handlerCall.getNext(); cur != null; cur = cur.getNext()) {
+            if (cur instanceof MethodInsnNode mi
+                    && cirType.equals(mi.owner)
+                    && "isCancelled".equals(mi.name)
+                    && cur.getNext() instanceof JumpInsnNode ji
+                    && ji.getOpcode() == Opcodes.IFEQ) {
+                ifEq = ji;
+                break;
+            }
+        }
+        if (ifEq == null || cirSlot < 0) {
+            return false;
+        }
+        LabelNode skipTarget = ifEq.label;
+        // Verify skipTarget appears after ifEq and cirSlot is not referenced past skipTarget.
+        boolean foundTarget = false;
+        for (AbstractInsnNode cur = ifEq.getNext(); cur != null; cur = cur.getNext()) {
+            if (cur == skipTarget) {
+                foundTarget = true;
+                continue;
+            }
+            if (foundTarget && cur instanceof VarInsnNode vi && vi.var == cirSlot) {
+                return false;
+            }
+        }
+        if (!foundTarget) {
+            return false;
+        }
+        // Remove [newCir .. skipTarget) leaving skipTarget in place for any line/local metadata.
+        AbstractInsnNode cur = newCir;
+        while (cur != null && cur != skipTarget) {
+            AbstractInsnNode next = cur.getNext();
+            m.instructions.remove(cur);
+            cur = next;
+        }
+        // Drop any FrameNode immediately at/after skipTarget (it may describe the removed cir local).
+        for (AbstractInsnNode scan = skipTarget.getNext(); scan != null; ) {
+            if (scan instanceof FrameNode) {
+                AbstractInsnNode next = scan.getNext();
+                m.instructions.remove(scan);
+                scan = next;
+                continue;
+            }
+            if (scan instanceof LabelNode) {
+                scan = scan.getNext();
+                continue;
+            }
+            break;
+        }
+        return true;
     }
 
     private static void skipTextUtilsClinitSplit(ClassNode node) {
@@ -274,6 +781,7 @@ public final class LeakPatchesMixinPlugin implements IMixinConfigPlugin {
                 continue;
             }
             int patched = 0;
+            // Patch requeue addItem calls (DH 3.3.3 debounce/rejection + DH 3.5.0 rejection).
             List<MethodInsnNode> addCalls = new ArrayList<>();
             for (AbstractInsnNode insn = method.instructions.getFirst(); insn != null; insn = insn.getNext()) {
                 if (insn instanceof MethodInsnNode mi
@@ -285,43 +793,110 @@ public final class LeakPatchesMixinPlugin implements IMixinConfigPlugin {
             }
             for (int i = 0; i < addCalls.size(); i++) {
                 MethodInsnNode call = addCalls.get(i);
-                LabelNode skip = new LabelNode();
                 InsnList backoff = new InsnList();
                 backoff.add(new VarInsnNode(Opcodes.ALOAD, 0));
                 backoff.add(new FieldInsnNode(Opcodes.GETFIELD, mgrOwner, "preUpdateQueue", queueDesc));
                 backoff.add(new MethodInsnNode(Opcodes.INVOKEVIRTUAL, queueOwner, "isEmpty", "()Z", false));
-                backoff.add(new JumpInsnNode(Opcodes.IFEQ, skip));
-                if (i == 0) {
+                if (i == 0 && addCalls.size() > 1) {
                     backoff.add(new VarInsnNode(Opcodes.LLOAD, 2));
                     backoff.add(new FieldInsnNode(Opcodes.GETSTATIC, mgrOwner, "UPDATE_DEBOUNCE_NANOS", "J"));
                     backoff.add(new MethodInsnNode(
                             Opcodes.INVOKESTATIC,
                             "dev/leakpatches/DistantHorizonsPatch",
-                            "parkForDebounce",
-                            "(JJ)V",
+                            "parkForDebounceIfEmpty",
+                            "(ZJJ)V",
                             false));
                 } else {
                     backoff.add(new MethodInsnNode(
                             Opcodes.INVOKESTATIC,
                             "dev/leakpatches/DistantHorizonsPatch",
-                            "parkShort",
-                            "()V",
+                            "parkShortIfEmpty",
+                            "(Z)V",
                             false));
                 }
-                backoff.add(skip);
-                backoff.add(new FrameNode(Opcodes.F_SAME, 0, null, 0, null));
                 method.instructions.insert(call, backoff);
                 patched++;
             }
-            method.maxStack = Math.max(method.maxStack, 4);
-            if (patched > 0) {
-                LOGGER.info("Added debounce backoff to {} DH ChunkUpdateQueueManager requeue site(s)", patched);
+
+            // DH 3.5.0 returns early after peekClosest() without requeuing, busy-spinning runQueueingLoop().
+            int earlyReturns = 0;
+            List<AbstractInsnNode> debounceReturns = new ArrayList<>();
+            List<AbstractInsnNode> shortReturns = new ArrayList<>();
+            for (AbstractInsnNode insn = method.instructions.getFirst(); insn != null; insn = insn.getNext()) {
+                if (insn.getOpcode() != Opcodes.RETURN) {
+                    continue;
+                }
+                AbstractInsnNode prev = prevRealInsn(insn);
+                if (prev == null || !(prev instanceof JumpInsnNode jump)) {
+                    continue;
+                }
+                if (jump.getOpcode() == Opcodes.IFGE) {
+                    AbstractInsnNode cmp = prevRealInsn(jump);
+                    AbstractInsnNode getDebounce = cmp != null ? prevRealInsn(cmp) : null;
+                    if (cmp != null
+                            && cmp.getOpcode() == Opcodes.LCMP
+                            && getDebounce instanceof FieldInsnNode fi
+                            && fi.getOpcode() == Opcodes.GETSTATIC
+                            && mgrOwner.equals(fi.owner)
+                            && "UPDATE_DEBOUNCE_NANOS".equals(fi.name)) {
+                        debounceReturns.add(insn);
+                    }
+                } else if (jump.getOpcode() == Opcodes.IF_ICMPLE || jump.getOpcode() == Opcodes.IFNONNULL) {
+                    shortReturns.add(insn);
+                }
+            }
+            for (AbstractInsnNode ret : debounceReturns) {
+                InsnList backoff = new InsnList();
+                backoff.add(new VarInsnNode(Opcodes.ALOAD, 0));
+                backoff.add(new FieldInsnNode(Opcodes.GETFIELD, mgrOwner, "preUpdateQueue", queueDesc));
+                backoff.add(new MethodInsnNode(Opcodes.INVOKEVIRTUAL, queueOwner, "isEmpty", "()Z", false));
+                backoff.add(new VarInsnNode(Opcodes.LLOAD, 2));
+                backoff.add(new FieldInsnNode(Opcodes.GETSTATIC, mgrOwner, "UPDATE_DEBOUNCE_NANOS", "J"));
+                backoff.add(new MethodInsnNode(
+                        Opcodes.INVOKESTATIC,
+                        "dev/leakpatches/DistantHorizonsPatch",
+                        "parkForDebounceIfEmpty",
+                        "(ZJJ)V",
+                        false));
+                method.instructions.insertBefore(ret, backoff);
+                earlyReturns++;
+            }
+            for (AbstractInsnNode ret : shortReturns) {
+                InsnList backoff = new InsnList();
+                backoff.add(new VarInsnNode(Opcodes.ALOAD, 0));
+                backoff.add(new FieldInsnNode(Opcodes.GETFIELD, mgrOwner, "preUpdateQueue", queueDesc));
+                backoff.add(new MethodInsnNode(Opcodes.INVOKEVIRTUAL, queueOwner, "isEmpty", "()Z", false));
+                backoff.add(new MethodInsnNode(
+                        Opcodes.INVOKESTATIC,
+                        "dev/leakpatches/DistantHorizonsPatch",
+                        "parkShortIfEmpty",
+                        "(Z)V",
+                        false));
+                method.instructions.insertBefore(ret, backoff);
+                earlyReturns++;
+            }
+
+            method.maxStack = Math.max(method.maxStack, 6);
+            int total = patched + earlyReturns;
+            if (total > 0) {
+                LOGGER.info(
+                        "Added debounce backoff to DH ChunkUpdateQueueManager ({} requeue, {} early-return site(s))",
+                        patched,
+                        earlyReturns);
             } else {
-                LOGGER.warn("Did not find DH ChunkUpdateQueueManager.tryDispatchReadyChunkUpdate addItem calls");
+                LOGGER.warn("Did not find DH ChunkUpdateQueueManager.tryDispatchReadyChunkUpdate spin sites");
             }
             return;
         }
         LOGGER.warn("Did not find DH ChunkUpdateQueueManager.tryDispatchReadyChunkUpdate");
+    }
+
+    private static AbstractInsnNode prevRealInsn(AbstractInsnNode insn) {
+        AbstractInsnNode p = insn.getPrevious();
+        while (p != null && (p.getOpcode() < 0)) {
+            p = p.getPrevious();
+        }
+        return p;
     }
 
     @SuppressWarnings("unchecked")

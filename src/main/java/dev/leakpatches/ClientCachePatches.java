@@ -30,6 +30,7 @@ final class ClientCachePatches {
     private static final Reflect.Patch BLUE_SKIES = new Reflect.Patch("blue_skies", "Blue Skies lastRidden");
     private static final Reflect.Patch JADE_CREATE = new Reflect.Patch("jadeaddons", "Jade Create ContraptionExactBlockProvider cache");
     private static final Reflect.Patch PNC_ARMOR = new Reflect.Patch("pneumaticcraft", "PneumaticCraft client armor handlers");
+    private static final Reflect.Patch NEA_PET_SCAN = new Reflect.Patch("collections_of_optimizations", "CoO MixinNeaPetAnimation cache");
     private static final Reflect.Patch STATIC_LEVEL_REFS = new Reflect.Patch("leakpatches", "Stale client level/player refs");
 
     private static final String[][] DISCONNECT_STATIC_NULLS = {
@@ -68,6 +69,7 @@ final class ClientCachePatches {
         SOPH_CORE.run(ClientCachePatches::sophisticatedCore);
         BLUE_SKIES.run(ClientCachePatches::blueSkies);
         JADE_CREATE.run(ClientCachePatches::jadeCreate);
+        NEA_PET_SCAN.run(ClientCachePatches::neaPetScan);
         if (leftWorld) {
             CRAFTING_TWEAKS.run(ClientCachePatches::craftingTweaks);
             PNC_ARMOR.run(ClientCachePatches::pneumaticCraft);
@@ -202,8 +204,41 @@ final class ClientCachePatches {
         Object instance = Reflect.field(cls, "INSTANCE").get(null);
         if (instance == null) return;
         Object cache = Reflect.field(cls, "accessorCache").get(instance);
-        if (cache != null) {
+        if (cache instanceof com.google.common.cache.Cache<?, ?> guavaCache) {
+            guavaCache.invalidateAll();
+        } else if (cache != null) {
             cache.getClass().getMethod("invalidateAll").invoke(cache);
+        }
+    }
+
+    /** CoO's MixinNeaPetAnimation caches the scanned Entity (LocalPlayer) and hit result on PetAnimation. */
+    private static void neaPetScan() throws ReflectiveOperationException {
+        Class<?> loaderCls = Reflect.type("dev.tr7zw.notenoughanimations.NEAnimationsLoader");
+        if (!UnsafeAccess.isInitialized(loaderCls)) return;
+        Object loader = Reflect.field(loaderCls, "INSTANCE").get(null);
+        if (loader == null) return;
+        Object provider = Reflect.field(loaderCls, "animationProvider").get(loader);
+        if (provider == null) return;
+        Class<?> petCls = Reflect.type("dev.tr7zw.notenoughanimations.animations.hands.PetAnimation");
+        if (!UnsafeAccess.isInitialized(petCls)) return;
+        Field ownerField;
+        try {
+            ownerField = Reflect.field(petCls, "coo$petScanOwner");
+        } catch (NoSuchFieldException ignored) {
+            return;
+        }
+        Field resultField = Reflect.field(petCls, "coo$petScanResult");
+        Field tickField = Reflect.field(petCls, "coo$petScanTick");
+        for (String setName : new String[] {"basicAnimations", "enabledBasicAnimations"}) {
+            Object raw = Reflect.field(provider.getClass(), setName).get(provider);
+            if (!(raw instanceof Iterable<?> animations)) continue;
+            for (Object anim : animations) {
+                if (petCls.isInstance(anim)) {
+                    ownerField.set(anim, null);
+                    resultField.set(anim, null);
+                    tickField.setInt(anim, -1);
+                }
+            }
         }
     }
 

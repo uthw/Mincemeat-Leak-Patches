@@ -114,4 +114,16 @@ public final class DistantHorizonsPatch {
     public static void parkShort() {
         LockSupport.parkNanos(MAX_DEBOUNCE_PARK_NANOS);
     }
+
+    public static void parkForDebounceIfEmpty(boolean preQueueEmpty, long elapsedNanos, long debounceNanos) {
+        if (preQueueEmpty) {
+            parkForDebounce(elapsedNanos, debounceNanos);
+        }
+    }
+
+    public static void parkShortIfEmpty(boolean preQueueEmpty) {
+        if (preQueueEmpty) {
+            parkShort();
+        }
+    }
 }

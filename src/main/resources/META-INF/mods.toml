@@ -4,7 +4,7 @@ license="MIT"
 
 [[mods]]
 modId="leakpatches"
-version="1.2.1"
+version="1.2.2"
 displayName="Mincemeat Leak Patches"
 displayTest="IGNORE_ALL_VERSION"
 description='''
