@@ -250,6 +250,8 @@ public final class EmberlensPatch {
     /**
      * Strips pure single-line {@code //} comment lines (preserving newlines for accurate line
      * numbers) before handing GLSL source to JCPP's {@code KEEPCOMMENTS} lexer.
+     * Tracks {@code /* ... *\/} block comments, quoted literals, and {@code \} line continuations
+     * so toggle-comment closers like {@code //*}{@code /} inside block comments are preserved.
      * Leaves inline comments, {@code /* ... *\/} directives, and preprocessor lines untouched.
      */
     public static String stripPureLineComments(String source) {
@@ -260,27 +262,77 @@ public final class EmberlensPatch {
         StringBuilder out = null;
         int lineStart = 0;
         int lastCopied = 0;
+        boolean inBlockComment = false;
+        boolean prevContinued = false;
         while (lineStart < len) {
             int lineEnd = source.indexOf('\n', lineStart);
             if (lineEnd < 0) {
                 lineEnd = len;
             }
-            int p = lineStart;
-            while (p < lineEnd) {
-                char c = source.charAt(p);
-                if (c == ' ' || c == '\t' || c == '\r') {
-                    p++;
+            int contentEnd = lineEnd;
+            if (contentEnd > lineStart && source.charAt(contentEnd - 1) == '\r') {
+                contentEnd--;
+            }
+            boolean curContinued = contentEnd > lineStart && source.charAt(contentEnd - 1) == '\\';
+            if (!inBlockComment && !prevContinued && !curContinued) {
+                int p = lineStart;
+                while (p < contentEnd) {
+                    char c = source.charAt(p);
+                    if (c == ' ' || c == '\t') {
+                        p++;
+                    } else {
+                        break;
+                    }
+                }
+                if (p + 1 < contentEnd && source.charAt(p) == '/' && source.charAt(p + 1) == '/') {
+                    if (out == null) {
+                        out = new StringBuilder(len);
+                    }
+                    out.append(source, lastCopied, lineStart);
+                    lastCopied = lineEnd;
+                    lineStart = lineEnd + 1;
+                    prevContinued = false;
+                    continue;
+                }
+            }
+            int i = lineStart;
+            while (i < contentEnd) {
+                char c = source.charAt(i);
+                if (inBlockComment) {
+                    if (c == '*' && i + 1 < contentEnd && source.charAt(i + 1) == '/') {
+                        inBlockComment = false;
+                        i += 2;
+                    } else {
+                        i++;
+                    }
+                } else if (c == '/' && i + 1 < contentEnd) {
+                    char next = source.charAt(i + 1);
+                    if (next == '/') {
+                        break;
+                    } else if (next == '*') {
+                        inBlockComment = true;
+                        i += 2;
+                    } else {
+                        i++;
+                    }
+                } else if (c == '"') {
+                    i++;
+                    while (i < contentEnd) {
+                        char sc = source.charAt(i);
+                        if (sc == '\\' && i + 1 < contentEnd) {
+                            i += 2;
+                        } else if (sc == '"') {
+                            i++;
+                            break;
+                        } else {
+                            i++;
+                        }
+                    }
                 } else {
-                    break;
+                    i++;
                 }
             }
-            if (p + 1 < lineEnd && source.charAt(p) == '/' && source.charAt(p + 1) == '/') {
-                if (out == null) {
-                    out = new StringBuilder(len);
-                }
-                out.append(source, lastCopied, lineStart);
-                lastCopied = lineEnd;
-            }
+            prevContinued = curContinued;
             lineStart = lineEnd + 1;
         }
         if (out == null) {
