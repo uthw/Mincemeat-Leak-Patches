@@ -50,5 +50,6 @@ public final class LeakPatches {
         DistantHorizonsPatch.clearPooledCheckouts();
         ColdSweatPatch.serverStopped();
         LighterCitadelPatch.serverStopped();
+        ScalingHealthPatch.serverStopped();
     }
 }

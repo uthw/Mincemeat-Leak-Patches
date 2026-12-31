@@ -140,6 +140,15 @@ public final class LeakPatchesMixinPlugin implements IMixinConfigPlugin {
         if (mixin.endsWith(".EbeBlockStateRenderShapeMixin")) {
             return hasMod("enhancedblockentities");
         }
+        if (mixin.endsWith(".PetrolparkJEIMixin")) {
+            return hasMod("petrolpark");
+        }
+        if (mixin.endsWith(".ScalingHealthMultipliersMixin")) {
+            return hasMod("scalinghealth");
+        }
+        if (mixin.endsWith(".MovingStorageItemRendererMixin")) {
+            return hasMod("sophisticatedstorageinmotion");
+        }
         return true;
     }
 
@@ -188,8 +197,127 @@ public final class LeakPatchesMixinPlugin implements IMixinConfigPlugin {
             patchIrisItemBlockRenderTypes(node);
         } else if (mixin.endsWith(".EbeBlockStateRenderShapeMixin")) {
             patchEbeBlockStateRenderShape(node);
+        } else if (mixin.endsWith(".PetrolparkJEIMixin")) {
+            patchPetrolparkJei(node);
+        } else if (mixin.endsWith(".ScalingHealthMultipliersMixin")) {
+            patchScalingHealthMultipliers(node);
+        } else if (mixin.endsWith(".MovingStorageItemRendererMixin")) {
+            patchMovingStorageItemRenderer(node);
         }
         LOGGER.info("Patched {}", target);
+    }
+
+    /**
+     * Fixes Petrolpark JEI's reload leak by updating {@code PetrolparkCategoryBuilder.helpers}
+     * (and clearing stale {@code ITickableCategory.TICKING_CATEGORIES} entries) before
+     * {@code loadCategories()} runs inside {@code registerCategories}.
+     */
+    private static void patchPetrolparkJei(ClassNode node) {
+        for (MethodNode m : node.methods) {
+            if (!"registerCategories".equals(m.name)
+                    || !"(Lmezz/jei/api/registration/IRecipeCategoryRegistration;)V".equals(m.desc)) {
+                continue;
+            }
+            InsnList head = new InsnList();
+            head.add(new VarInsnNode(Opcodes.ALOAD, 1));
+            head.add(new MethodInsnNode(
+                    Opcodes.INVOKESTATIC,
+                    "dev/leakpatches/PetrolparkJeiPatch",
+                    "beforeRegisterCategories",
+                    "(Ljava/lang/Object;)V",
+                    false));
+            m.instructions.insert(head);
+            m.maxStack = Math.max(m.maxStack, 1);
+            LOGGER.info("Patched PetrolparkJEI.registerCategories to update helpers before loadCategories");
+            return;
+        }
+        LOGGER.warn("PetrolparkJEI.registerCategories not found; skipping patch");
+    }
+
+    /**
+     * Replaces Scaling Health's {@code DifficultyMechanics$Multipliers.getScale(Level, Biome)}
+     * to cache by {@code ResourceLocation} keys instead of pinning {@code Level}/{@code ServerLevel}.
+     */
+    private static void patchScalingHealthMultipliers(ClassNode node) {
+        for (MethodNode m : node.methods) {
+            if (!"getScale".equals(m.name)
+                    || !"(Lnet/minecraft/world/level/Level;Lnet/minecraft/world/level/biome/Biome;)D".equals(m.desc)) {
+                continue;
+            }
+            m.instructions.clear();
+            m.tryCatchBlocks.clear();
+            if (m.localVariables != null) m.localVariables.clear();
+            m.instructions.add(new VarInsnNode(Opcodes.ALOAD, 0));
+            m.instructions.add(new VarInsnNode(Opcodes.ALOAD, 1));
+            m.instructions.add(new VarInsnNode(Opcodes.ALOAD, 2));
+            m.instructions.add(new MethodInsnNode(
+                    Opcodes.INVOKESTATIC,
+                    "dev/leakpatches/ScalingHealthPatch",
+                    "getScale",
+                    "(Ljava/lang/Object;Lnet/minecraft/world/level/Level;Lnet/minecraft/world/level/biome/Biome;)D",
+                    false));
+            m.instructions.add(new InsnNode(Opcodes.DRETURN));
+            m.maxStack = 3;
+            m.maxLocals = 3;
+            LOGGER.info("Patched DifficultyMechanics$Multipliers.getScale to avoid retaining Level instances");
+            return;
+        }
+        LOGGER.warn("DifficultyMechanics$Multipliers.getScale not found; skipping patch");
+    }
+
+    /**
+     * Replaces Sophisticated Storage in Motion's {@code MovingStorageItemRenderer.getMovingStorage}
+     * to recreate the cached entity whenever {@code mc.level} changes.
+     */
+    private static void patchMovingStorageItemRenderer(ClassNode node) {
+        final String owner = "net/p3pp3rf1y/sophisticatedstorageinmotion/client/MovingStorageItemRenderer";
+        final String entityDesc = "Lnet/minecraft/world/entity/Entity;";
+        final String getDesc = "(Lnet/minecraft/client/Minecraft;)" + entityDesc;
+        boolean hasField = false;
+        boolean hasInstantiate = false;
+        for (FieldNode f : node.fields) {
+            if ("movingStorage".equals(f.name) && entityDesc.equals(f.desc)) hasField = true;
+        }
+        for (MethodNode m : node.methods) {
+            if ("instantiateMovingStorage".equals(m.name) && getDesc.equals(m.desc)) hasInstantiate = true;
+        }
+        if (!hasField || !hasInstantiate) {
+            LOGGER.warn("MovingStorageItemRenderer members changed; skipping patch");
+            return;
+        }
+        for (MethodNode m : node.methods) {
+            if (!"getMovingStorage".equals(m.name) || !getDesc.equals(m.desc)) continue;
+            m.instructions.clear();
+            m.tryCatchBlocks.clear();
+            if (m.localVariables != null) m.localVariables.clear();
+            LabelNode keep = new LabelNode();
+            m.instructions.add(new VarInsnNode(Opcodes.ALOAD, 0));
+            m.instructions.add(new VarInsnNode(Opcodes.ALOAD, 0));
+            m.instructions.add(new FieldInsnNode(Opcodes.GETFIELD, owner, "movingStorage", entityDesc));
+            m.instructions.add(new VarInsnNode(Opcodes.ALOAD, 1));
+            m.instructions.add(new MethodInsnNode(
+                    Opcodes.INVOKESTATIC,
+                    "dev/leakpatches/MovingStorageItemRendererPatch",
+                    "needsRecreate",
+                    "(Ljava/lang/Object;Lnet/minecraft/world/entity/Entity;Lnet/minecraft/client/Minecraft;)Z",
+                    false));
+            m.instructions.add(new JumpInsnNode(Opcodes.IFEQ, keep));
+            m.instructions.add(new VarInsnNode(Opcodes.ALOAD, 0));
+            m.instructions.add(new VarInsnNode(Opcodes.ALOAD, 0));
+            m.instructions.add(new VarInsnNode(Opcodes.ALOAD, 1));
+            m.instructions.add(new MethodInsnNode(Opcodes.INVOKEVIRTUAL, owner, "instantiateMovingStorage", getDesc, false));
+            m.instructions.add(new FieldInsnNode(Opcodes.PUTFIELD, owner, "movingStorage", entityDesc));
+            m.instructions.add(keep);
+            m.instructions.add(new FrameNode(Opcodes.F_SAME, 0, null, 0, null));
+            m.instructions.add(new VarInsnNode(Opcodes.ALOAD, 0));
+            m.instructions.add(new FieldInsnNode(Opcodes.GETFIELD, owner, "movingStorage", entityDesc));
+            m.instructions.add(new InsnNode(Opcodes.ARETURN));
+            m.maxStack = 3;
+            m.maxLocals = 2;
+            LOGGER.info("Patched MovingStorageItemRenderer.getMovingStorage to recreate entity on level change");
+            return;
+        }
+        LOGGER.warn("MovingStorageItemRenderer.getMovingStorage not found; skipping patch");
     }
 
     /**
@@ -573,7 +701,7 @@ public final class LeakPatchesMixinPlugin implements IMixinConfigPlugin {
             head.add(new FieldInsnNode(
                     Opcodes.GETSTATIC,
                     "net/minecraft/world/level/block/RenderShape",
-                    "ENTITYBLOCK_ANIMATED",
+                    "MODEL",
                     "Lnet/minecraft/world/level/block/RenderShape;"));
             head.add(new InsnNode(Opcodes.ARETURN));
             head.add(skip);

@@ -46,6 +46,7 @@ public final class ClientHooks {
                 EmberlensPatch.clearParserCaches();
                 GeckoLibRendererPatch.clientLevelChanged();
                 MolangPatch.clientLevelChanged();
+                MovingStorageItemRendererPatch.clientLevelChanged();
                 ClientCachePatches.levelChanged(level == null);
                 ColdSweatPatch.clientLevelChanged(singleplayer);
                 // With no level there is nothing left to wait for, in multiplayer either.

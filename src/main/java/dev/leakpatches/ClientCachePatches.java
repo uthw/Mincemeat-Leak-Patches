@@ -74,6 +74,7 @@ final class ClientCachePatches {
             CRAFTING_TWEAKS.run(ClientCachePatches::craftingTweaks);
             PNC_ARMOR.run(ClientCachePatches::pneumaticCraft);
             STATIC_LEVEL_REFS.run(ClientCachePatches::clearStaticRefsOnDisconnect);
+            PetrolparkJeiPatch.clearStaticRefs();
         }
     }
 
