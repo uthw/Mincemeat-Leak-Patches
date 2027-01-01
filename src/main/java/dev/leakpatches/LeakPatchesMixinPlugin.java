@@ -143,6 +143,9 @@ public final class LeakPatchesMixinPlugin implements IMixinConfigPlugin {
         if (mixin.endsWith(".EbeBlockStateRenderShapeMixin")) {
             return hasMod("enhancedblockentities");
         }
+        if (mixin.endsWith(".GuardVillagersIntegrationMixin")) {
+            return hasMod("villagernames") && hasMod("guardvillagers");
+        }
         if (mixin.endsWith(".PetrolparkJEIMixin")) {
             return hasMod("petrolpark");
         }
@@ -202,12 +205,34 @@ public final class LeakPatchesMixinPlugin implements IMixinConfigPlugin {
             patchEbeBlockStateRenderShape(node);
         } else if (mixin.endsWith(".PetrolparkJEIMixin")) {
             patchPetrolparkJei(node);
+        } else if (mixin.endsWith(".GuardVillagersIntegrationMixin")) {
+            patchGuardNames(node);
         } else if (mixin.endsWith(".ScalingHealthMultipliersMixin")) {
             patchScalingHealthMultipliers(node);
         } else if (mixin.endsWith(".MovingStorageItemRendererMixin")) {
             patchMovingStorageItemRenderer(node);
         }
         LOGGER.info("Patched {}", target);
+    }
+
+    private static void patchGuardNames(ClassNode node) {
+        for (MethodNode method : node.methods) {
+            if ("createGuardVillagerNames".equals(method.name)
+                    && "(Lnet/minecraft/world/entity/Entity;)V".equals(method.desc)) {
+                method.instructions.clear();
+                method.localVariables = null;
+                method.tryCatchBlocks.clear();
+                method.visitVarInsn(Opcodes.ALOAD, 0);
+                method.visitMethodInsn(Opcodes.INVOKESTATIC, "dev/leakpatches/GuardNamesPatch",
+                        "apply", method.desc, false);
+                method.visitInsn(Opcodes.RETURN);
+                // The original private helpers also expose the absent Fabric type to reflection.
+                node.methods.removeIf(m -> (m.access & Opcodes.ACC_PRIVATE) != 0
+                        && m.desc.contains("Ldev/sterner/guardvillagers/common/entity/GuardEntity;"));
+                return;
+            }
+        }
+        LOGGER.warn("GuardVillagersIntegration.createGuardVillagerNames not found");
     }
 
     /**
