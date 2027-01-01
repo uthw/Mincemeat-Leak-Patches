@@ -102,7 +102,11 @@ public final class LeakPatchesMixinPlugin implements IMixinConfigPlugin {
             return hasMod("asyncparticles");
         }
         if (mixin.endsWith(".CavernsRatMixin")) return hasMod("caverns_and_chasms");
-        if (mixin.endsWith(".AlexsMobsFlyGoalMixin")) return hasMod("alexsmobs");
+        if (mixin.endsWith(".AlexsMobsFlyGoalMixin")
+                || mixin.endsWith(".AlexsMobsGazelleMixin")
+                || mixin.endsWith(".AlexsMobsHerdPanicMixin")) {
+            return hasMod("alexsmobs");
+        }
         if (mixin.endsWith(".AlexsCavesMovingBlockEntityMixin")
                 || mixin.endsWith(".AlexsCavesMagnetUtilMixin")) {
             return hasMod("alexscaves");

@@ -8,6 +8,8 @@
     "AlexsCavesMagnetUtilMixin",
     "AlexsCavesMovingBlockEntityMixin",
     "AlexsMobsFlyGoalMixin",
+    "AlexsMobsGazelleMixin",
+    "AlexsMobsHerdPanicMixin",
     "AtmosphericTetraBucketOverridesMixin",
     "BetterMobCombatGeckolibHelperMixin",
     "BlueprintModdedBiomeSourceMixin",
