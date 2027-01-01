@@ -157,6 +157,9 @@ public final class LeakPatchesMixinPlugin implements IMixinConfigPlugin {
         if (mixin.endsWith(".FallenGemsStepFunctionMixin")) {
             return hasMod("placebo") && hasMod("fallen_gems_affixes");
         }
+        if (mixin.endsWith(".SophisticatedTransferSoundsMixin")) {
+            return hasMod("sounds") && hasMod("sophisticatedcore");
+        }
         if (mixin.endsWith(".ScalingHealthMultipliersMixin")) {
             return hasMod("scalinghealth");
         }
@@ -219,12 +222,37 @@ public final class LeakPatchesMixinPlugin implements IMixinConfigPlugin {
             patchGuardNames(node);
         } else if (mixin.endsWith(".FallenGemsStepFunctionMixin")) {
             patchFallenGemsStepFunction(node);
+        } else if (mixin.endsWith(".SophisticatedTransferSoundsMixin")) {
+            patchSophisticatedTransferSounds(node);
         } else if (mixin.endsWith(".ScalingHealthMultipliersMixin")) {
             patchScalingHealthMultipliers(node);
         } else if (mixin.endsWith(".MovingStorageItemRendererMixin")) {
             patchMovingStorageItemRenderer(node);
         }
         LOGGER.info("Patched {}", target);
+    }
+
+    private static void patchSophisticatedTransferSounds(ClassNode node) {
+        String args = "IILnet/minecraft/world/inventory/ClickType;Lnet/minecraft/world/entity/player/Player;";
+        for (MethodNode method : node.methods) {
+            if (!method.name.equals("m_150430_") || !method.desc.equals("(" + args + ")V")) continue;
+
+            // This override skips AbstractContainerMenu.doClick. Include upgrade slots in its bound.
+            InsnList head = new InsnList();
+            head.add(new VarInsnNode(Opcodes.ALOAD, 0));
+            head.add(new VarInsnNode(Opcodes.ILOAD, 1));
+            head.add(new VarInsnNode(Opcodes.ILOAD, 2));
+            head.add(new VarInsnNode(Opcodes.ALOAD, 3));
+            head.add(new VarInsnNode(Opcodes.ALOAD, 4));
+            head.add(new VarInsnNode(Opcodes.ALOAD, 0));
+            head.add(new MethodInsnNode(Opcodes.INVOKEVIRTUAL, node.name, "getTotalSlotsNumber", "()I", false));
+            head.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "dev/leakpatches/SophisticatedTransferSounds",
+                    "play", "(Lnet/minecraft/world/inventory/AbstractContainerMenu;" + args + "I)V", false));
+            method.instructions.insert(head);
+            method.maxStack = Math.max(method.maxStack, 6);
+            return;
+        }
+        LOGGER.warn("StorageContainerMenuBase.doClick not found");
     }
 
     private static void patchFallenGemsStepFunction(ClassNode node) {

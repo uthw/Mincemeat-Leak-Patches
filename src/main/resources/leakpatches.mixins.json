@@ -55,6 +55,7 @@
     "ServerChunkCacheMixin",
     "ServerLevelColdSweatMixin",
     "SodiumDynamicLightsMixin",
+    "SophisticatedTransferSoundsMixin",
     "SupplementariesTextUtilsMixin",
     "SwayingGardenIrisAttachMixin",
     "XaeroImprovedFramebufferMixin",
