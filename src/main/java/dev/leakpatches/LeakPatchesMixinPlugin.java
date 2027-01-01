@@ -31,6 +31,8 @@ import org.spongepowered.asm.mixin.MixinEnvironment;
 import org.spongepowered.asm.mixin.extensibility.IMixinConfigPlugin;
 import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
 import org.spongepowered.asm.mixin.transformer.IMixinTransformer;
+import org.spongepowered.asm.mixin.transformer.meta.MixinMerged;
+import org.spongepowered.asm.util.Annotations;
 import org.spongepowered.asm.mixin.transformer.ext.IExtension;
 import org.spongepowered.asm.mixin.transformer.ext.IExtensionRegistry;
 import org.spongepowered.asm.mixin.transformer.ext.ITargetClassContext;
@@ -152,6 +154,9 @@ public final class LeakPatchesMixinPlugin implements IMixinConfigPlugin {
         if (mixin.endsWith(".PetrolparkJEIMixin")) {
             return hasMod("petrolpark");
         }
+        if (mixin.endsWith(".FallenGemsStepFunctionMixin")) {
+            return hasMod("placebo") && hasMod("fallen_gems_affixes");
+        }
         if (mixin.endsWith(".ScalingHealthMultipliersMixin")) {
             return hasMod("scalinghealth");
         }
@@ -212,12 +217,48 @@ public final class LeakPatchesMixinPlugin implements IMixinConfigPlugin {
             JumboFurnaceJeiPatch.apply(node);
         } else if (mixin.endsWith(".GuardVillagersIntegrationMixin")) {
             patchGuardNames(node);
+        } else if (mixin.endsWith(".FallenGemsStepFunctionMixin")) {
+            patchFallenGemsStepFunction(node);
         } else if (mixin.endsWith(".ScalingHealthMultipliersMixin")) {
             patchScalingHealthMultipliers(node);
         } else if (mixin.endsWith(".MovingStorageItemRendererMixin")) {
             patchMovingStorageItemRenderer(node);
         }
         LOGGER.info("Patched {}", target);
+    }
+
+    private static void patchFallenGemsStepFunction(ClassNode node) {
+        for (MethodNode handler : node.methods) {
+            if (!handler.desc.equals("(FF)F") || !handler.name.endsWith("modifyGet")) continue;
+            var merged = Annotations.getVisible(handler, MixinMerged.class);
+            if (merged == null || !"net.kayn.fallen_gems_affixes.mixin.StepFunctionMixin"
+                    .equals(Annotations.getValue(merged, "mixin"))) continue;
+
+            for (MethodNode method : node.methods) {
+                if (!method.name.equals("get") || !method.desc.equals("(F)F")) continue;
+                for (AbstractInsnNode insn : method.instructions) {
+                    if (!(insn instanceof MethodInsnNode call) || !call.owner.equals(node.name)
+                            || !call.name.equals(handler.name) || !call.desc.equals(handler.desc)) continue;
+
+                    // ModifyReturnValue leaves the original float below this four-instruction sequence.
+                    var level = call.getPrevious();
+                    if (!(level instanceof VarInsnNode load) || load.getOpcode() != Opcodes.FLOAD || load.var != 1) break;
+                    var swap = level.getPrevious();
+                    if (swap == null || swap.getOpcode() != Opcodes.SWAP
+                            || !(swap.getPrevious() instanceof VarInsnNode self)
+                            || self.getOpcode() != Opcodes.ALOAD || self.var != 0) break;
+
+                    method.instructions.remove(self);
+                    method.instructions.remove(swap);
+                    method.instructions.remove(level);
+                    method.instructions.remove(call);
+                    node.methods.remove(handler);
+                    return;
+                }
+            }
+            LOGGER.warn("Unexpected Fallen Gems modifyGet call in StepFunction, leaving it intact");
+            return;
+        }
     }
 
     private static void patchGuardNames(ClassNode node) {

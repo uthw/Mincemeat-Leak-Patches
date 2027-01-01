@@ -25,6 +25,7 @@
     "DiskFeatureMixin",
     "EbeBlockStateRenderShapeMixin",
     "EnvironmentalSlabfishBucketOverridesMixin",
+    "FallenGemsStepFunctionMixin",
     "FtfBiomeSelectionExecutableMixin",
     "FtfFastStrataSequenceRuleMixin",
     "FtfHeightmapMixin",
