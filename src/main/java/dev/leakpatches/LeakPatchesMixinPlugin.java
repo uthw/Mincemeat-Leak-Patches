@@ -143,6 +143,9 @@ public final class LeakPatchesMixinPlugin implements IMixinConfigPlugin {
         if (mixin.endsWith(".EbeBlockStateRenderShapeMixin")) {
             return hasMod("enhancedblockentities");
         }
+        if (mixin.endsWith(".JumboFurnaceJeiMixin")) {
+            return hasMod("jumbofurnace") && hasMod("jei");
+        }
         if (mixin.endsWith(".GuardVillagersIntegrationMixin")) {
             return hasMod("villagernames") && hasMod("guardvillagers");
         }
@@ -205,6 +208,8 @@ public final class LeakPatchesMixinPlugin implements IMixinConfigPlugin {
             patchEbeBlockStateRenderShape(node);
         } else if (mixin.endsWith(".PetrolparkJEIMixin")) {
             patchPetrolparkJei(node);
+        } else if (mixin.endsWith(".JumboFurnaceJeiMixin")) {
+            JumboFurnaceJeiPatch.apply(node);
         } else if (mixin.endsWith(".GuardVillagersIntegrationMixin")) {
             patchGuardNames(node);
         } else if (mixin.endsWith(".ScalingHealthMultipliersMixin")) {

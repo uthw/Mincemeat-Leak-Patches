@@ -43,6 +43,7 @@
     "IrisRenderingPipelineMixin",
     "IrisTransformPatcherVersionMixin",
     "IrisWorldInfoUniformsMixin",
+    "JumboFurnaceJeiMixin",
     "LevelChunkSectionAsyncParticlesMixin",
     "LodestoneBlockHelperMixin",
     "MovingStorageItemRendererMixin",
