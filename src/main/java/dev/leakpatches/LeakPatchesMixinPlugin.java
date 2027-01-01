@@ -78,9 +78,12 @@ public final class LeakPatchesMixinPlugin implements IMixinConfigPlugin {
                 || mixin.endsWith(".IrisWorldInfoUniformsMixin")
                 || mixin.endsWith(".IrisDhCompatInternalMixin")
                 || mixin.endsWith(".IrisJcppProcessorMixin")
-                || mixin.endsWith(".IrisAtlasPBRLoaderMixin")
-                || mixin.endsWith(".IrisTransformPatcherVersionMixin")) {
+                || mixin.endsWith(".IrisAtlasPBRLoaderMixin")) {
             return hasMod("oculus");
+        }
+        if (mixin.endsWith(".IrisTransformPatcherVersionMixin")) {
+            // Swiftboot's TransformPatcherVersionMixin already redirects the same #version regex scan.
+            return hasMod("oculus") && !hasMod("swiftboot");
         }
         if (mixin.endsWith(".SupplementariesTextUtilsMixin")) return hasMod("supplementaries");
         if (mixin.endsWith(".SwayingGardenIrisAttachMixin")) return hasMod("swaying_garden");
