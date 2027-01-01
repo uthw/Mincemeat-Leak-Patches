@@ -170,6 +170,22 @@ public final class LeakPatchesMixinPlugin implements IMixinConfigPlugin {
         if (mixin.endsWith(".MovingStorageItemRendererMixin")) {
             return hasMod("sophisticatedstorageinmotion");
         }
+        if (mixin.endsWith(".QuarkMobCategoryMixin")) {
+            return hasMod("quark");
+        }
+        if (mixin.endsWith(".RespawningAnimalsHandlerMixin")) {
+            return hasMod("respawninganimals");
+        }
+        if (mixin.endsWith(".NaturalSpawnerRaCompatMixin")
+                || mixin.endsWith(".AmberMonolithRaCompatMixin")) {
+            return hasMod("respawninganimals") && hasMod("alexscaves");
+        }
+        if (mixin.endsWith(".IafDeathWormRaCompatMixin")) {
+            return hasMod("respawninganimals") && hasMod("iceandfire");
+        }
+        if (mixin.endsWith(".SrEnclosureFeatureRaCompatMixin")) {
+            return hasMod("respawninganimals") && hasMod("savage_and_ravage");
+        }
         return true;
     }
 
@@ -226,12 +242,40 @@ public final class LeakPatchesMixinPlugin implements IMixinConfigPlugin {
             patchGuardNames(node);
         } else if (mixin.endsWith(".FallenGemsStepFunctionMixin")) {
             patchFallenGemsStepFunction(node);
-        } else if (mixin.endsWith(".SophisticatedTransferSoundsMixin")) {
-            patchSophisticatedTransferSounds(node);
         } else if (mixin.endsWith(".ScalingHealthMultipliersMixin")) {
             patchScalingHealthMultipliers(node);
+        } else if (mixin.endsWith(".SophisticatedTransferSoundsMixin")) {
+            patchSophisticatedTransferSounds(node);
         } else if (mixin.endsWith(".MovingStorageItemRendererMixin")) {
             patchMovingStorageItemRenderer(node);
+        } else if (mixin.endsWith(".QuarkMobCategoryMixin")) {
+            if (target.endsWith(".ToretoiseModule")) {
+                RespawningAnimalsCompatPatch.patchQuarkModule(node, "TORETOISE");
+            } else if (target.endsWith(".StonelingsModule")) {
+                RespawningAnimalsCompatPatch.patchQuarkModule(node, "STONELING");
+            } else if (target.endsWith(".FoxhoundModule")) {
+                RespawningAnimalsCompatPatch.patchQuarkModule(node, "FOXHOUND");
+            } else if (target.endsWith(".Stoneling")) {
+                RespawningAnimalsCompatPatch.patchStonelingClassification(node);
+            }
+        } else if (mixin.endsWith(".RespawningAnimalsHandlerMixin")) {
+            RespawningAnimalsCompatPatch.patchAnimalSpawningHandler(node);
+        } else if (mixin.endsWith(".NaturalSpawnerRaCompatMixin")) {
+            RespawningAnimalsCompatPatch.wrapMethods(
+                    node, m -> m.name.contains("ac_spawnMobsForChunkGeneration"));
+        } else if (mixin.endsWith(".AmberMonolithRaCompatMixin")) {
+            RespawningAnimalsCompatPatch.wrapMethods(
+                    node, m -> "spawnMobs".equals(m.name) && "()Z".equals(m.desc));
+        } else if (mixin.endsWith(".IafDeathWormRaCompatMixin")) {
+            RespawningAnimalsCompatPatch.wrapMethods(
+                    node, m -> "m_142674_".equals(m.name) || "place".equals(m.name));
+        } else if (mixin.endsWith(".SrEnclosureFeatureRaCompatMixin")) {
+            RespawningAnimalsCompatPatch.wrapMethods(
+                    node,
+                    m -> "m_142674_".equals(m.name)
+                            || "place".equals(m.name)
+                            || "generateHole".equals(m.name)
+                            || "generateDecorations".equals(m.name));
         }
         LOGGER.info("Patched {}", target);
     }
